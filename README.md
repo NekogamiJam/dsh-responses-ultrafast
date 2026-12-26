@@ -14,7 +14,7 @@
 
 ## 安装
 
-在 DSH 插件管理器中搜索 `dsh-responses-ultrafast`，或使用 `dsh plugin add dsh-responses-ultrafast`（刚发布时可以指定 `dsh-responses-ultrafast@0.2.2`）。也可添加 [GitHub Release](https://github.com/NekogamiJam/dsh-responses-ultrafast/releases) 的 `.tgz` 或本源码目录。正常会话选中已配置的 GPT Responses 路线后，打开推理档位弹层。源码安装不必运行构建；若修改 Client 源码须执行 `npm run build`，再重载插件。
+在 DSH 插件管理器中搜索 `dsh-responses-ultrafast`，或使用 `dsh plugin add dsh-responses-ultrafast`（刚发布时可以指定 `dsh-responses-ultrafast@0.2.3`）。也可添加 [GitHub Release](https://github.com/NekogamiJam/dsh-responses-ultrafast/releases) 的 `.tgz` 或本源码目录。正常会话选中已配置的 GPT Responses 路线后，打开推理档位弹层。源码安装不必运行构建；若修改 Client 源码须执行 `npm run build`，再重载插件。
 
 本插件不属于 npm 上已有的同名近似包。如果你装过本项目的旧版工作区链接，请先停用旧链接，再安装公开版本；不要同时启用两份。
 

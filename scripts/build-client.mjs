@@ -1,7 +1,7 @@
 import { readFileSync, writeFileSync } from 'node:fs'
 
 const root = new URL('../', import.meta.url)
-const read = path => readFileSync(new URL(path, root), 'utf8')
+const read = path => readFileSync(new URL(path, root), 'utf8').replace(/\r\n/g, '\n')
 const output = new URL('client.js', root)
 const code = read('src/client.js')
 const indent = content => content.split('\n').map(line => line && `    ${line}`).join('\n')
