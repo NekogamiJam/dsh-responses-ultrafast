@@ -1,0 +1,4 @@
+- insert:
+    - id: responses-fast
+      name: dsh-responses-ultrafast
+      config: {}

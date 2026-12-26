@@ -1,0 +1,124 @@
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import test from 'node:test'
+import { runInNewContext } from 'node:vm'
+
+const bundle = readFileSync(new URL('../client.js', import.meta.url), 'utf8')
+
+// Verify the bundle's registration contract without rendering a client UI.
+test('registers only the headless composer overlay and its own bundle configuration', () => {
+  let entry
+  runInNewContext(bundle, { AbortController, window: { __ModuleLoader__: { load(value) { entry = value } } } })
+  assert.equal(entry.id, 'dsh-responses-ultrafast')
+  const plugin = entry.factory(name => {
+    if (name === 'react') return { createElement() { throw new Error('unexpected render during registration') } }
+    if (name === 'react-dom') return { createPortal() { throw new Error('unexpected portal during registration') } }
+    if (name === '@deepseek-ai/cordis') return {}
+    throw new Error(`Unexpected module dependency: ${name}`)
+  })
+  const slotNames = []
+  plugin.apply({
+    remote: {},
+    locale: { bind: () => () => '' },
+    effect() {},
+    slots: {
+      inject(name, mount) { slotNames.push(`inject:${name}`); mount() },
+      register(spec, view) { slotNames.push(`register:${spec.name}:${spec.id ?? spec.key}`); assert.equal(typeof view, 'function') },
+    },
+  })
+  assert.deepEqual(slotNames, ['inject:plugins.bundle.config', 'register:plugins.bundle.config:dsh-responses-ultrafast',
+    'inject:conversation.input.overlay', 'register:conversation.input.overlay:responses-fast'])
+})
+
+test('the shipped client folds its own write receipt even while the catalog refresh is pending', { timeout: 2000 }, async () => {
+  const catalogRequest = Promise.withResolvers()
+  let entry, store, reads = 0, writes = 0, serverRevision = 7, serverChoices = [], delayedRead
+  runInNewContext(bundle, { URL, AbortController, AbortSignal, setTimeout, clearTimeout,
+    fetch: () => catalogRequest.promise, window: { __ModuleLoader__: { load(value) { entry = value } } } })
+  const plugin = entry.factory(name => {
+    if (name === 'react') return { createElement: (_component, props) => props, useSyncExternalStore: (_subscribe, get) => get() }
+    if (name === 'react-dom') return {}
+    if (name === '@deepseek-ai/cordis') return {}
+    throw new Error(`Unexpected module: ${name}`)
+  })
+  const baseURL = 'https://relay.invalid/v1'
+  const provider = 'relay', model = 'gpt-6.2-sol'
+  plugin.apply({
+    remote: {
+      settings: {
+        async describe() {
+          reads++
+          const previous = { revision: serverRevision, choices: serverChoices }
+          if (delayedRead) await delayedRead.promise
+          return { ok: true, value: { writable: true, namespaces: [
+            { ns: 'test', value: { api: 'openai-responses', baseURL } },
+            { ns: 'responses-fast', revision: previous.revision, value: { choices: previous.choices, routes: [] } },
+          ] } }
+        },
+        async mutate(ns, [op], revision) {
+          writes++
+          assert.equal(ns, 'responses-fast')
+          assert.equal(revision, 7)
+          serverRevision = 8
+          serverChoices = op.value
+          store.onSetting(ns, 8) // before the Host write receipt resolves
+          return { ok: true, value: { ns, revision: 8, value: { choices: op.value, routes: [] } } }
+        },
+      },
+      llm: { async listConfigurableProviders() { return { ok: true, value: [{ provider, settingsNs: 'test', settingsPath: [] }] } } },
+    },
+    locale: { bind: () => () => '' }, effect() {},
+    slots: {
+      inject(_name, mount) { mount() },
+      register(spec, entry) { if (spec.key === 'dsh-responses-ultrafast') store = entry({ view: 'page' }).store },
+    },
+  })
+  try {
+    await store.refresh()
+    const pending = store.refreshOfficial()
+    await store.save('session', { provider, model, baseURL, tiers: { fast: 'fast', ultrafast: 'ultrafast' } },
+      'standard', 'fast', () => true)
+    assert.equal(store.use().revision, 8)
+    assert.equal(store.use().choices[0].tier, 'fast')
+    store.onSetting('responses-fast', 8) // echo received after the receipt, too
+    assert.equal(reads, 1)
+    assert.equal(writes, 1)
+    // An external update can arrive during a read taken from the old state.
+    delayedRead = Promise.withResolvers()
+    const oldRead = store.refresh()
+    serverRevision = 9
+    serverChoices = []
+    store.onSetting('responses-fast', 9)
+    delayedRead.resolve()
+    delayedRead = null
+    await oldRead
+    assert.equal(reads, 3, 'one follow-up read must be queued for the newer revision')
+    await store.refresh()
+    assert.equal(store.use().revision, 9)
+    assert.equal(store.use().choices.length, 0)
+    catalogRequest.resolve(new Response(null, { status: 503 }))
+    await pending
+  } finally {
+    store.dispose()
+    catalogRequest.resolve(new Response(null, { status: 503 }))
+  }
+})
+
+test('settings label lookups exist in both shipped languages', () => {
+  const keys = new Set([...bundle.matchAll(/t\('(settings\.[a-zA-Z]+)'/g)].map(match => match[1].slice(9)))
+  for (const lang of ['zh', 'en']) {
+    const { settings } = JSON.parse(readFileSync(new URL(`../locale/${lang}.json`, import.meta.url), 'utf8'))
+    for (const key of keys) assert.ok(settings[key], `${lang}: ${key}`)
+    assert.ok(settings.save && settings.restore)
+  }
+})
+
+test('the client has no speed submenu and reserves native checkmark space only on the first row', () => {
+  assert.doesNotMatch(bundle, /popoverTarget|data-responses-fast-popover/)
+  const css = bundle.match(/const css = `([\s\S]*?)`/)?.[1]
+  assert.ok(css)
+  assert.deepEqual([...css.matchAll(/([^{}]+)\{[^{}]*padding-inline-end\s*:/g)]
+    .map(match => match[1].trim()), [
+    '[data-model-menu] > .scrollable:has(> [data-responses-fast-placement="corner"]) > button:first-child[role="menuitemradio"]',
+  ])
+})
