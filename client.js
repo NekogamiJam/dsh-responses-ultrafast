@@ -704,7 +704,12 @@ window.__ModuleLoader__.load({
     const css = `
       [data-responses-fast-placement] { display:inline-flex; flex:none; align-items:center;
         align-self:center; margin-inline-start:auto; line-height:1; }
+      /* Keep the inline button's hit area without contributing to header height. */
+      [data-responses-fast-placement="inline"] { block-size:0; min-block-size:0;
+        vertical-align:middle; overflow:visible; }
       :has(> button:not([hidden])) > [data-responses-fast-placement="inline"] { margin-inline-start:0; }
+      .dsh-claude-effort-head > [data-responses-fast-placement="inline"] {
+        color:var(--dsw-alias-label-secondary, inherit); }
       [data-model-menu] > .scrollable:has(> [data-responses-fast-placement="corner"]) { position:relative; }
       [data-model-menu] > .scrollable:has(> [data-responses-fast-placement="corner"]) > button:first-child[role="menuitemradio"] {
         padding-inline-end:34px; }

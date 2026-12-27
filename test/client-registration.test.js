@@ -4,6 +4,7 @@ import test from 'node:test'
 import { runInNewContext } from 'node:vm'
 
 const bundle = readFileSync(new URL('../client.js', import.meta.url), 'utf8')
+const css = bundle.match(/const css = `([\s\S]*?)`/)?.[1]
 
 // Verify the bundle's registration contract without rendering a client UI.
 test('registers only the headless composer overlay and its own bundle configuration', () => {
@@ -115,10 +116,16 @@ test('settings label lookups exist in both shipped languages', () => {
 
 test('the client has no speed submenu and reserves native checkmark space only on the first row', () => {
   assert.doesNotMatch(bundle, /popoverTarget|data-responses-fast-popover/)
-  const css = bundle.match(/const css = `([\s\S]*?)`/)?.[1]
   assert.ok(css)
   assert.deepEqual([...css.matchAll(/([^{}]+)\{[^{}]*padding-inline-end\s*:/g)]
     .map(match => match[1].trim()), [
     '[data-model-menu] > .scrollable:has(> [data-responses-fast-placement="corner"]) > button:first-child[role="menuitemradio"]',
   ])
+})
+
+test('inline bolt has no layout height, keeps its hit area, and uses the local text color', () => {
+  assert.match(css, /\n\s*\[data-responses-fast-placement="inline"\]\s*\{\s*block-size:0; min-block-size:0;/)
+  assert.match(css, /\[data-responses-fast-placement\] > button\s*\{[^}]*width:24px; height:24px;[^}]*color:inherit;/)
+  assert.match(css, /\.dsh-claude-effort-head > \[data-responses-fast-placement="inline"\]\s*\{[^}]*color:var\(--dsw-alias-label-secondary, inherit\);/)
+  assert.match(bundle, /fill: mode === 'standard' \? 'none' : 'currentColor', stroke: 'currentColor'/)
 })

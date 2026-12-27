@@ -14,13 +14,13 @@
 
 ## 安装
 
-在 DSH 插件管理器中搜索 `dsh-responses-ultrafast`，或使用 `dsh plugin add dsh-responses-ultrafast`（刚发布时可以指定 `dsh-responses-ultrafast@0.2.3`）。也可添加 [GitHub Release](https://github.com/NekogamiJam/dsh-responses-ultrafast/releases) 的 `.tgz` 或本源码目录。正常会话选中已配置的 GPT Responses 路线后，打开推理档位弹层。源码安装不必运行构建；若修改 Client 源码须执行 `npm run build`，再重载插件。
+在 DSH 插件管理器中搜索 `dsh-responses-ultrafast`，或使用 `dsh plugin add dsh-responses-ultrafast`（刚发布时可以指定 `dsh-responses-ultrafast@0.2.4`）。也可添加 [GitHub Release](https://github.com/NekogamiJam/dsh-responses-ultrafast/releases) 的 `.tgz` 或本源码目录。正常会话选中已配置的 GPT Responses 路线后，打开推理档位弹层。源码安装不必运行构建；若修改 Client 源码须执行 `npm run build`，再重载插件。
 
 本插件不属于 npm 上已有的同名近似包。如果你装过本项目的旧版工作区链接，请先停用旧链接，再安装公开版本；不要同时启用两份。
 
 `engines.dsh` 允许 `0.3.x` 和 `0.4.x`（含预发布版），不放行 `0.5.0` 及以后的版本，也不放行 `0.5.0` 的预发布版。已在本机 DSH `0.3.0-rc.5` 和官方 `0.4.0-rc.1` 发行包上验证版本判定、Host 加载、官方目录资源及 HTTP Responses 请求；`0.4.0-rc.1` 的设置页与推理弹层已核对接口，未运行桌面界面。仅支持 pi-ai HTTP Responses 流（非 Chat Completions、Codex 登录模式、Azure 或 WebSocket）。
 
-保留 DSH 原生推理弹层的主题使用同一个入口。重绘弹层的主题需要提供可识别的挂载点：推理按钮的 `aria-controls` 指向带 `data-dsh-reasoning-surface` 的弹层，弹层内用 `data-dsh-reasoning-actions` 标记其标题操作区。现有 `dsh-claude-style` 用一小段定位兼容共用同一控件，无需改主题。其余无法确认归属的弹层不显示闪电。
+保留 DSH 原生推理弹层的主题使用同一个入口。重绘弹层的主题需要提供可识别的挂载点：推理按钮的 `aria-controls` 指向带 `data-dsh-reasoning-surface` 的弹层，弹层内用 `data-dsh-reasoning-actions` 标记其标题操作区。闪电继承操作区的文字颜色，不增加标题高度。现有 `dsh-claude-style` 用一小段定位兼容共用同一控件，并沿用推理标题的文字颜色，无需改主题。其余无法确认归属的弹层不显示闪电。
 
 ## 官方默认与渠道覆盖
 
