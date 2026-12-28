@@ -62,6 +62,7 @@ test('the shipped client coalesces rapid clicks and folds both receipts without 
           assert.equal(ns, 'responses-fast')
           assert.equal(revision, serverRevision)
           if (writes === 1) await firstWrite.promise
+          assert.equal(op.value[0].epoch, 12)
           assert.equal(op.value[0].tier, writes === 1 ? 'fast' : 'ultrafast')
           ++serverRevision
           serverChoices = op.value
@@ -80,7 +81,7 @@ test('the shipped client coalesces rapid clicks and folds both receipts without 
   try {
     await store.refresh()
     const pending = store.refreshOfficial()
-    const click = { owner: {}, sessionId: 'session', route: { provider, model, baseURL, tiers: { fast: 'fast', ultrafast: 'ultrafast' } },
+    const click = { owner: {}, sessionId: 'session', route: { provider, model, baseURL, epoch: 12, tiers: { fast: 'fast', ultrafast: 'ultrafast' } },
       stillCurrent: () => true }
     const done = store.clickSpeed(click)
     assert.equal(store.speed.status(click).preview, 'fast')

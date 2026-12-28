@@ -49,6 +49,7 @@ jobs:
           export DSH_INSTALL_DIR="$prefix/node_modules/@deepseek-ai/dsh"
           node test/runtime-compat.mjs
           node test/catalog-host.mjs
+          node test/speed-host.mjs
           node test/host.mjs
 
   pack:

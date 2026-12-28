@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "Responses 提速模式",
-    "description": "在 GPT HTTP Responses 会话的「推理档位」弹层中点击闪电，切换标准、Fast 和 UltraFast。在「模型速度档位」中可按渠道、模型 ID 和 Responses 地址覆盖官方默认档位。提速可能增加费用。"
+    "description": "在 GPT HTTP Responses 普通会话中，点击「推理档位」弹层的闪电，或输入 /fast、/ultrafast 切换速度。在「模型速度档位」中可按渠道、模型 ID 和 Responses 地址覆盖官方默认档位。提速可能增加费用。"
   },
   "menu": {
     "speed": "速度",

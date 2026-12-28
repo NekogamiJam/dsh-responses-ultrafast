@@ -237,7 +237,7 @@ window.__ModuleLoader__.load({
       }
     }
 
-    function useMode({ store, directory, sessionId, useSession, useInput }, anchor) {
+    function useMode({ store, directory, sessionId, useSession, useInput, useProjection }, anchor) {
       const source = directory?.store
       const subscribe = React.useCallback(listener => source?.subscribe(listener) ?? emptySubscribe(), [source])
       const get = React.useCallback(() => source?.getSnapshot() ?? emptySnapshot(), [source])
@@ -246,11 +246,14 @@ window.__ModuleLoader__.load({
       const child = useSession(session => session?.subagent != null)
       const inputBusy = useInput(input => ['adjudicating', 'submitting', 'sending', 'inert'].includes(input?.phase))
       const view = store.use()
+      const selection = useProjection(SELECTION)
       const current = state.current
       const nativeHasModel = state.groups?.some(group => group.id === current?.provider && group.models.some(model => model.id === current.model))
-      const route = !child && nativeHasModel && view?.writable ? routeFor(current, view.allProfiles.get(current.provider)?.baseURL, view.rules, view.official) : undefined
-      // Leaving a route retires its unsent clicks, even when the user later returns to it.
-      const owner = React.useMemo(() => ({}), [store, sessionId, route?.provider, route?.model, route?.baseURL, route?.tiers.fast, route?.tiers.ultrafast])
+      const route = !child && nativeHasModel && view?.writable
+        ? speedRoute(routeFor(current, view.allProfiles.get(current.provider)?.baseURL, view.rules, view.official), selection) : undefined
+      // A completed A → B → A invalidates any queued clicks for the earlier A.
+      const owner = React.useMemo(() => ({}), [store, sessionId, route?.provider, route?.model, route?.baseURL,
+        route?.tiers.fast, route?.tiers.ultrafast, route?.epoch])
       React.useLayoutEffect(() => () => store.speed.forget(owner), [store, owner])
       const active = route ? currentMode(view.choices, route, sessionId) : 'standard'
       const disabled = !!(unavailable || inputBusy || state.pending)
@@ -340,8 +343,8 @@ window.__ModuleLoader__.load({
         ctx.slots.inject(SETTINGS, () => ctx.slots.register({ name: SETTINGS, key: 'dsh-responses-ultrafast', locale: NS }, props =>
           props.view === 'page' ? h(SpeedSettings, { store, t: props.t ?? t }) : null))
         ctx.slots.inject(OVERLAY, () => ctx.slots.register({ name: OVERLAY, id: NS, locale: NS }, props => {
-          const { sessionId, useSession, useInput } = props
-          return h(EffortOverlay, { key: sessionId, sessionId, useSession, useInput,
+          const { sessionId, useSession, useInput, useProjection } = props
+          return h(EffortOverlay, { key: sessionId, sessionId, useSession, useInput, useProjection,
             store, t: props.t ?? t, directory: sessionId ? ctx.modelDirectories.directoryFor(sessionId) : undefined })
         }))
       },

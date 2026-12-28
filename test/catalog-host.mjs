@@ -9,7 +9,7 @@ import { CATALOG_PATH, OFFICIAL_URL } from '../official-snapshot.js'
 
 const require = createRequire(join(process.env.DSH_INSTALL_DIR, 'package.json'))
 const { Context } = require('@deepseek-ai/cordis')
-const { apply, Config } = await import('../index.js')
+const { apply, Config, inject } = await import('../index.js')
 const dir = await mkdtemp(fileURLToPath(new URL('.runtime-host-', import.meta.url)))
 const ctx = new Context()
 let resource, ended = false
@@ -22,6 +22,7 @@ const upstream = globalThis.fetch = async url => {
 }
 for (const [key, value] of Object.entries({
   settings: { describe: () => [] }, llm: { listConfigurableProviders: () => [] },
+  agents: { get: () => undefined }, sessionProjections: { register: async () => ({}) },
   dshHomePath: () => dir, webServer: { register(spec) {
     assert.equal(spec.kind, 'exact')
     assert.equal(spec.path, CATALOG_PATH)
@@ -30,7 +31,7 @@ for (const [key, value] of Object.entries({
   } },
 })) { ctx.provide(key); ctx.set(key, value) }
 try {
-  ctx.plugin({ name: 'offline-catalog-test', inject: ['settings', 'llm'], apply: child => apply(child, Config({})) })
+  ctx.plugin({ name: 'offline-catalog-test', inject, apply: child => apply(child, Config({})) })
   for (let attempt = 0; attempt < 100 && !resource; attempt++) await new Promise(resolve => setTimeout(resolve, 10))
   assert.equal(typeof resource, 'function')
   let snapshot

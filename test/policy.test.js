@@ -90,19 +90,21 @@ test('each click advances to the next available speed and wraps to standard', ()
   }
 })
 
-test('choices are mutually exclusive per session and exact route; changed mappings do not carry premium', () => {
-  const route = resolveRoute(target, dir, views())
-  const another = { ...route, provider: 'another' }
-  const old = nextChoices(nextChoices([], route, 'a', 'fast'), another, 'a', 'ultrafast')
+test('keeps one choice per session and requires the exact current route, epoch and wire tier', () => {
+  const route = { ...resolveRoute(target, dir, views()), epoch: 0 }
+  const another = { ...route, provider: 'another', epoch: 3 }
+  const old = nextChoices([], route, 'a', 'fast')
   assert.equal(currentMode(old, route, 'a'), 'fast')
-  assert.equal(currentMode(old, another, 'a'), 'ultrafast')
+  assert.equal(currentMode(old, { ...route, epoch: 4 }, 'a'), 'standard')
+  assert.equal(currentMode(old, another, 'a'), 'standard')
   assert.equal(currentMode(old, route, 'b'), 'standard')
   assert.equal(currentMode(old, { ...route, baseURL: 'https://other.invalid/v1' }, 'a'), 'standard')
   assert.equal(currentMode(old, { ...route, tiers: { fast: 'priority' } }, 'a'), 'standard')
-  const next = nextChoices(old, route, 'a', 'ultrafast')
-  assert.equal(next.length, 2)
-  assert.equal(currentMode(next, route, 'a'), 'ultrafast')
-  assert.equal(currentMode(nextChoices(next, route, 'a', 'standard'), route, 'a'), 'standard')
+  const next = nextChoices(old, another, 'a', 'ultrafast')
+  assert.equal(next.length, 1)
+  assert.equal(currentMode(next, route, 'a'), 'standard')
+  assert.equal(currentMode(next, another, 'a'), 'ultrafast')
+  assert.equal(currentMode(nextChoices(next, another, 'a', 'standard'), another, 'a'), 'standard')
   assert.throws(() => nextChoices([], route, 'a', 'flex'))
   assert.throws(() => nextChoices([], { ...route, tiers: { fast: 'fast' } }, 'a', 'ultrafast'))
   let bounded = []

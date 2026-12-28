@@ -1,8 +1,4 @@
-import { NS, currentMode, nextChoices, nextSpeedMode, routeFor, sameTarget } from '../policy.js'
-
-const revisionConflict = code => code === 'settings-conflict' || code === 'settings/conflict'
-
-export const sameSpeedRoute = (a, b) => sameTarget(a, b) && a.tiers.fast === b.tiers.fast && a.tiers.ultrafast === b.tiers.ultrafast
+import { NS, currentMode, nextChoices, nextSpeedMode, revisionConflict, routeFor, sameSpeedRoute } from '../policy.js'
 
 // A queued click carries an explicit target, which can skip an unsent intermediate
 // tier. On a revision conflict, never reinterpret it against another selection.
@@ -12,7 +8,8 @@ export async function persistSpeed({ snapshot, reload, catalog, mutate }, { sess
     if (superseded?.()) return false
     if (attempt || !Number.isSafeInteger(state?.revision)) state = await reload(rejectedRevision)
     if (superseded?.()) return false
-    const newest = routeFor(route, state?.profiles.get(route.provider)?.baseURL, state?.rules, catalog())
+    const target = routeFor(route, state?.profiles.get(route.provider)?.baseURL, state?.rules, catalog())
+    const newest = target && { ...target, epoch: route.epoch }
     if (!Number.isSafeInteger(state?.revision) || !state.writable || !stillCurrent() || !sameSpeedRoute(route, newest)) {
       throw new Error('Selection changed')
     }

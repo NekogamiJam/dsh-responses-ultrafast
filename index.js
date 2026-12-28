@@ -2,15 +2,16 @@ import { realpathSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { homedir } from 'node:os'
 import { isAbsolute, join, resolve } from 'node:path'
-import { NS, currentMode, resolveRoute } from './policy.js'
+import { NS, currentMode, resolveRoute, sameModel, speedRoute } from './policy.js'
 import { bundledCatalog, CATALOG_PATH } from './official-snapshot.js'
 import { createOfficialCatalog } from './official-catalog.js'
+import { createSelectionProjection } from './selection.js'
+import { registerSpeedCommands, speedCommand } from './speed-host.js'
 import { installTransport } from './transport.js'
 
 // Use the host’s Schemastery instance so Config and volatile refs are native
 // to its Cordis runtime. Linked bundles are often outside the CLI node_modules.
-function hostSchema() {
-  const packageId = '@deepseek-ai/schemastery'
+function hostPackage(packageId, dependency) {
   let entry
   if (process.argv[1]) {
     try { entry = realpathSync(process.argv[1]) } catch { /* An embedded launcher may not have a script path. */ }
@@ -31,21 +32,24 @@ function hostSchema() {
       missing = error
       continue
     }
-    return from(file)
+    return dependency ? createRequire(file)(dependency) : from(file)
   }
   throw new Error(`Unable to resolve ${packageId} from the DSH installation`, { cause: missing })
 }
-const z = hostSchema()
+const z = hostPackage('@deepseek-ai/schemastery')
 export const name = NS
-export const inject = ['settings', 'llm']
+export const inject = ['settings', 'llm', 'agents', 'sessionProjections']
 
 const target = () => ({ provider: z.string().required(), model: z.string().required(), baseURL: z.string().required() })
 export const Config = z.object({
   routes: z.array(z.object({ ...target(), fast: z.string(), ultrafast: z.string(), disabled: z.boolean() })).default([]).volatile(),
-  choices: z.array(z.object({ ...target(), sessionId: z.string().required(), mode: z.union(['fast', 'ultrafast']).required(), tier: z.string().required() })).default([]).volatile(),
+  choices: z.array(z.object({ ...target(), sessionId: z.string().required(), mode: z.union(['fast', 'ultrafast']).required(),
+    tier: z.string().required(), epoch: z.number() })).default([]).volatile(),
 })
 
-export function apply(ctx, config) {
+export async function apply(ctx, config) {
+  const modelSelection = await ctx.sessionProjections.register(
+    createSelectionProjection(hostPackage('@deepseek-ai/dsh-session-projection', 'zod').z))
   if (typeof ctx.settings.configure === 'function') {
     ctx.effect(() => ctx.settings.configure({ auto: false }, ctx.fiber), 'Use the bundle’s own settings page')
   }
@@ -69,11 +73,22 @@ export function apply(ctx, config) {
       return async () => { catalog = () => bundledCatalog; dispose(); await official.dispose() }
     }, 'Serve the public official speed catalog')
   })
+  const selectionFor = (agent, selected = agent?.model.current()) => {
+    if (!agent || agent.session.header.origin === 'subagent' || !selected) return {}
+    const views = ctx.settings.describe({ redactSecrets: true })
+    const route = resolveRoute(selected, ctx.llm.listConfigurableProviders(), views, config.routes.get(), catalog())
+    return { route: speedRoute(route, modelSelection.stateOf(agent.session)),
+      revision: views.find(row => row.ns === NS)?.revision, choices: config.choices.get() }
+  }
+  ctx.inject(['commands'], scope => {
+    registerSpeedCommands(scope, speedCommand(ctx.settings, agent => ctx.agents.get(agent.id) === agent ? selectionFor(agent) : {}))
+  })
   installTransport(ctx, options => {
     const choices = config.choices.get()
-    if (!choices.some(x => x.sessionId === options.sessionId && x.provider === options.provider && x.model === options.model)) return
-    const views = ctx.settings.describe({ redactSecrets: true })
-    const route = resolveRoute(options, ctx.llm.listConfigurableProviders(), views, config.routes.get(), catalog())
+    if (!choices.some(row => row.sessionId === options.sessionId && sameModel(row, options))) return
+    const agent = ctx.agents.get(options.sessionId)
+    if (!sameModel(agent?.model.current(), options)) return
+    const { route } = selectionFor(agent, options)
     if (!route) return
     const mode = currentMode(choices, route, options.sessionId)
     if (mode !== 'standard') return { baseURL: route.baseURL, tier: route.tiers[mode] }

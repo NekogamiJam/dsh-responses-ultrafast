@@ -29,13 +29,30 @@ const baseURL = 'https://test.invalid/v1'
 const profile = { api: 'openai-responses', baseURL, modelErrors: new Map(), streamIdleTimeoutMs: 3000 }
 const selection = { provider: 'mock', model: 'gpt-6.3-astra' }
 const route = { ...selection, baseURL, fast: 'fast', ultrafast: 'ultrafast' }
+const agent = { session: { header: {} }, model: { current: () => selection } }
+const commandAgent = { ...agent, id: 's-command' }
+const registeredCommands = new Map()
+let selectionEpoch = 0, revision = 0
 const choices = [
   { ...selection, baseURL, sessionId: 's-fast', mode: 'fast', tier: 'fast' },
   { ...selection, baseURL, sessionId: 's-ultra', mode: 'ultrafast', tier: 'ultrafast' },
 ]
 for (const [key, value] of Object.entries({
-  settings: { describe: () => [{ ns: 'mock', value: profile }], configure: () => () => {} },
+  settings: {
+    describe: () => [{ ns: 'mock', value: profile }, { ns: 'responses-fast', revision }],
+    configure: () => () => {},
+    async mutate(ns, [op], expected) {
+      assert.equal(ns, 'responses-fast')
+      assert.deepEqual(op.path, ['choices'])
+      assert.equal(expected, revision++)
+      const next = Config({ routes: [route], choices: op.value })
+      updateVolatile(config.choices, next.choices)
+    },
+  },
   llm: { listConfigurableProviders: () => [{ provider: 'mock', settingsNs: 'mock', settingsPath: [] }] },
+  agents: { get: id => id === commandAgent.id ? commandAgent : agent },
+  commands: { register: definition => registeredCommands.set(definition.name, definition) },
+  sessionProjections: { register: async () => ({ stateOf: () => ({ ...selection, epoch: selectionEpoch }) }) },
 })) { ctx.provide(key); ctx.set(key, value) }
 
 const profiles = new Map([['mock', profile]])
@@ -79,7 +96,7 @@ const mock = globalThis.fetch = async (input, init) => {
 }
 
 const config = Config({ routes: [route], choices })
-apply(ctx, config)
+await apply(ctx, config)
 const messages = [{ role: 'user', id: 'user-1', source: { kind: 'user' }, content: [{ type: 'text', text: 'demo' }] }]
 async function run(sessionId, extra = {}) {
   const options = { ...selection, sessionId, messages,
@@ -156,7 +173,7 @@ try {
     const others = choices.filter(choice => choice.sessionId !== sessionId)
     // Apply an already validated snapshot to the same running instance as the Loader does.
     const next = Config({ routes: [route], choices: mode === 'standard' ? others : [
-      ...others, { ...selection, baseURL, sessionId, mode, tier: route[mode] },
+      ...others, { ...selection, baseURL, sessionId, mode, tier: route[mode], epoch: selectionEpoch },
     ] })
     updateVolatile(config.choices, next.choices)
   }
@@ -177,7 +194,27 @@ try {
     release.resolve()
     await Promise.allSettled([inFlight])
   }
-  console.log('PASS: real Cordis + pi-ai, HTTP tier injection, Standard/auxiliary/parallel isolation, and same-session Fast → UltraFast → Standard snapshots hold')
+  choose('fast')
+  selectionEpoch = 14
+  await run(sessionId)
+  noTier(calls.at(-1), baseline)
+  choose('fast')
+  await run(sessionId)
+  assertTiered(calls.at(-1), baseline, 'fast')
+
+  assert.deepEqual([...registeredCommands.keys()], ['fast', 'ultrafast'])
+  await run(commandAgent.id)
+  const commandBaseline = calls.at(-1)
+  for (const [name, expected] of [['fast', 'fast'], ['ultrafast', 'ultrafast'], ['ultrafast', undefined]]) {
+    const before = calls.length
+    const result = await registeredCommands.get(name).handler({ agent: commandAgent, rawInput: '', signal: AbortSignal.timeout(1000) })
+    assert.equal(result.kind, 'success', result.text)
+    assert.equal(calls.length, before, 'the command itself never makes a model request')
+    await run(commandAgent.id)
+    if (expected) assertTiered(calls.at(-1), commandBaseline, expected)
+    else noTier(calls.at(-1), commandBaseline)
+  }
+  console.log('PASS: real Cordis + pi-ai HTTP tiering, request isolation, stale-choice rejection, and command → choice → request')
 } finally {
   await ctx.fiber.dispose()
   assert.equal(globalThis.fetch, mock)

@@ -8,6 +8,8 @@ window.__ModuleLoader__.load({
     const h = React.createElement
     // Shared by Host and Web; no I/O or credentials.
     const NS = 'responses-fast'
+    const SELECTION = 'responsesSpeedSelection'
+    const revisionConflict = code => code === 'SETTINGS_CONFLICT' || code === 'settings-conflict' || code === 'settings/conflict'
     const PROTOCOL = 'openai-responses'
     const BOUND = 256
     const MODES = ['standard', 'fast', 'ultrafast']
@@ -90,7 +92,16 @@ window.__ModuleLoader__.load({
       return routeFor(selection, resolveProfile(entry, views), rules, official)
     }
 
-    const sameTarget = (a, b) => !!a && !!b && a.provider === b.provider && a.model === b.model && a.baseURL === b.baseURL
+    const sameModel = (a, b) => !!a && !!b && a.provider === b.provider && a.model === b.model
+    const sameTarget = (a, b) => sameModel(a, b) && a.baseURL === b.baseURL
+    const sameSpeedRoute = (a, b) => sameTarget(a, b) && a.epoch === b.epoch &&
+      a.tiers.fast === b.tiers.fast && a.tiers.ultrafast === b.tiers.ultrafast
+
+    function speedRoute(route, selection) {
+      if (!route || !Number.isSafeInteger(selection?.epoch) || selection.epoch < 0 ||
+          (selection.model !== null && !sameModel(route, selection))) return undefined
+      return { ...route, epoch: selection.epoch }
+    }
 
     function editRule(rules, target, preset) {
       const { provider, model, baseURL } = target
@@ -119,8 +130,9 @@ window.__ModuleLoader__.load({
     }
 
     function currentMode(choices, route, sessionId) {
-      const choice = choices.find(row => row.sessionId === sessionId && sameTarget(row, route))
-      return choice && Object.hasOwn(route.tiers, choice.mode) && route.tiers[choice.mode] === choice.tier ? choice.mode : 'standard'
+      const choice = choices.findLast(row => row.sessionId === sessionId && sameTarget(row, route))
+      return choice && (choice.epoch ?? 0) === (route.epoch ?? 0) &&
+        Object.hasOwn(route.tiers, choice.mode) && route.tiers[choice.mode] === choice.tier ? choice.mode : 'standard'
     }
 
     function nextSpeedMode(tiers, mode) {
@@ -130,8 +142,9 @@ window.__ModuleLoader__.load({
 
     function nextChoices(choices, route, sessionId, mode) {
       if (typeof sessionId !== 'string' || !sessionId || !MODES.includes(mode) || (mode !== 'standard' && !route.tiers[mode])) throw new Error('Unavailable mode')
-      const next = choices.filter(row => row.sessionId !== sessionId || !sameTarget(row, route))
-      if (mode !== 'standard') next.push({ sessionId, provider: route.provider, model: route.model, baseURL: route.baseURL, mode, tier: route.tiers[mode] })
+      const next = choices.filter(row => row.sessionId !== sessionId)
+      if (mode !== 'standard') next.push({ sessionId, provider: route.provider, model: route.model, baseURL: route.baseURL,
+        mode, tier: route.tiers[mode], ...(route.epoch === undefined ? {} : { epoch: route.epoch }) })
       return next.slice(-BOUND)
     }
     // Official pricing data snapshot, verified 2026-12-27 (Asia/Shanghai).
@@ -651,10 +664,6 @@ window.__ModuleLoader__.load({
                   saving ? t('settings.saving') : t('settings.save'))))
     }
 
-    const revisionConflict = code => code === 'settings-conflict' || code === 'settings/conflict'
-
-    const sameSpeedRoute = (a, b) => sameTarget(a, b) && a.tiers.fast === b.tiers.fast && a.tiers.ultrafast === b.tiers.ultrafast
-
     // A queued click carries an explicit target, which can skip an unsent intermediate
     // tier. On a revision conflict, never reinterpret it against another selection.
     async function persistSpeed({ snapshot, reload, catalog, mutate }, { sessionId, route, active, next, stillCurrent, superseded }) {
@@ -663,7 +672,8 @@ window.__ModuleLoader__.load({
         if (superseded?.()) return false
         if (attempt || !Number.isSafeInteger(state?.revision)) state = await reload(rejectedRevision)
         if (superseded?.()) return false
-        const newest = routeFor(route, state?.profiles.get(route.provider)?.baseURL, state?.rules, catalog())
+        const target = routeFor(route, state?.profiles.get(route.provider)?.baseURL, state?.rules, catalog())
+        const newest = target && { ...target, epoch: route.epoch }
         if (!Number.isSafeInteger(state?.revision) || !state.writable || !stillCurrent() || !sameSpeedRoute(route, newest)) {
           throw new Error('Selection changed')
         }
@@ -957,7 +967,7 @@ window.__ModuleLoader__.load({
       }
     }
 
-    function useMode({ store, directory, sessionId, useSession, useInput }, anchor) {
+    function useMode({ store, directory, sessionId, useSession, useInput, useProjection }, anchor) {
       const source = directory?.store
       const subscribe = React.useCallback(listener => source?.subscribe(listener) ?? emptySubscribe(), [source])
       const get = React.useCallback(() => source?.getSnapshot() ?? emptySnapshot(), [source])
@@ -966,11 +976,14 @@ window.__ModuleLoader__.load({
       const child = useSession(session => session?.subagent != null)
       const inputBusy = useInput(input => ['adjudicating', 'submitting', 'sending', 'inert'].includes(input?.phase))
       const view = store.use()
+      const selection = useProjection(SELECTION)
       const current = state.current
       const nativeHasModel = state.groups?.some(group => group.id === current?.provider && group.models.some(model => model.id === current.model))
-      const route = !child && nativeHasModel && view?.writable ? routeFor(current, view.allProfiles.get(current.provider)?.baseURL, view.rules, view.official) : undefined
-      // Leaving a route retires its unsent clicks, even when the user later returns to it.
-      const owner = React.useMemo(() => ({}), [store, sessionId, route?.provider, route?.model, route?.baseURL, route?.tiers.fast, route?.tiers.ultrafast])
+      const route = !child && nativeHasModel && view?.writable
+        ? speedRoute(routeFor(current, view.allProfiles.get(current.provider)?.baseURL, view.rules, view.official), selection) : undefined
+      // A completed A → B → A invalidates any queued clicks for the earlier A.
+      const owner = React.useMemo(() => ({}), [store, sessionId, route?.provider, route?.model, route?.baseURL,
+        route?.tiers.fast, route?.tiers.ultrafast, route?.epoch])
       React.useLayoutEffect(() => () => store.speed.forget(owner), [store, owner])
       const active = route ? currentMode(view.choices, route, sessionId) : 'standard'
       const disabled = !!(unavailable || inputBusy || state.pending)
@@ -1060,8 +1073,8 @@ window.__ModuleLoader__.load({
         ctx.slots.inject(SETTINGS, () => ctx.slots.register({ name: SETTINGS, key: 'dsh-responses-ultrafast', locale: NS }, props =>
           props.view === 'page' ? h(SpeedSettings, { store, t: props.t ?? t }) : null))
         ctx.slots.inject(OVERLAY, () => ctx.slots.register({ name: OVERLAY, id: NS, locale: NS }, props => {
-          const { sessionId, useSession, useInput } = props
-          return h(EffortOverlay, { key: sessionId, sessionId, useSession, useInput,
+          const { sessionId, useSession, useInput, useProjection } = props
+          return h(EffortOverlay, { key: sessionId, sessionId, useSession, useInput, useProjection,
             store, t: props.t ?? t, directory: sessionId ? ctx.modelDirectories.directoryFor(sessionId) : undefined })
         }))
       },

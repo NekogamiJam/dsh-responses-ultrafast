@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "Responses speed modes",
-    "description": "Select the lightning bolt in the reasoning-effort popup to cycle through Standard, Fast, and UltraFast for a GPT HTTP Responses session. In Model speed tiers, override the official defaults by provider, model ID, and Responses URL. Faster tiers may cost more."
+    "description": "In a regular GPT HTTP Responses session, select the lightning bolt in the reasoning-effort popup or enter /fast or /ultrafast to switch speeds. In Model speed tiers, override the official defaults by provider, model ID, and Responses URL. Faster tiers may cost more."
   },
   "menu": {
     "speed": "Speed",

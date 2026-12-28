@@ -1,5 +1,7 @@
 // Shared by Host and Web; no I/O or credentials.
 export const NS = 'responses-fast'
+export const SELECTION = 'responsesSpeedSelection'
+export const revisionConflict = code => code === 'SETTINGS_CONFLICT' || code === 'settings-conflict' || code === 'settings/conflict'
 export const PROTOCOL = 'openai-responses'
 export const BOUND = 256
 export const MODES = ['standard', 'fast', 'ultrafast']
@@ -82,7 +84,16 @@ export function resolveRoute(selection, directory, views, rules, official) {
   return routeFor(selection, resolveProfile(entry, views), rules, official)
 }
 
-export const sameTarget = (a, b) => !!a && !!b && a.provider === b.provider && a.model === b.model && a.baseURL === b.baseURL
+export const sameModel = (a, b) => !!a && !!b && a.provider === b.provider && a.model === b.model
+export const sameTarget = (a, b) => sameModel(a, b) && a.baseURL === b.baseURL
+export const sameSpeedRoute = (a, b) => sameTarget(a, b) && a.epoch === b.epoch &&
+  a.tiers.fast === b.tiers.fast && a.tiers.ultrafast === b.tiers.ultrafast
+
+export function speedRoute(route, selection) {
+  if (!route || !Number.isSafeInteger(selection?.epoch) || selection.epoch < 0 ||
+      (selection.model !== null && !sameModel(route, selection))) return undefined
+  return { ...route, epoch: selection.epoch }
+}
 
 export function editRule(rules, target, preset) {
   const { provider, model, baseURL } = target
@@ -111,8 +122,9 @@ export function editRule(rules, target, preset) {
 }
 
 export function currentMode(choices, route, sessionId) {
-  const choice = choices.find(row => row.sessionId === sessionId && sameTarget(row, route))
-  return choice && Object.hasOwn(route.tiers, choice.mode) && route.tiers[choice.mode] === choice.tier ? choice.mode : 'standard'
+  const choice = choices.findLast(row => row.sessionId === sessionId && sameTarget(row, route))
+  return choice && (choice.epoch ?? 0) === (route.epoch ?? 0) &&
+    Object.hasOwn(route.tiers, choice.mode) && route.tiers[choice.mode] === choice.tier ? choice.mode : 'standard'
 }
 
 export function nextSpeedMode(tiers, mode) {
@@ -122,7 +134,8 @@ export function nextSpeedMode(tiers, mode) {
 
 export function nextChoices(choices, route, sessionId, mode) {
   if (typeof sessionId !== 'string' || !sessionId || !MODES.includes(mode) || (mode !== 'standard' && !route.tiers[mode])) throw new Error('Unavailable mode')
-  const next = choices.filter(row => row.sessionId !== sessionId || !sameTarget(row, route))
-  if (mode !== 'standard') next.push({ sessionId, provider: route.provider, model: route.model, baseURL: route.baseURL, mode, tier: route.tiers[mode] })
+  const next = choices.filter(row => row.sessionId !== sessionId)
+  if (mode !== 'standard') next.push({ sessionId, provider: route.provider, model: route.model, baseURL: route.baseURL,
+    mode, tier: route.tiers[mode], ...(route.epoch === undefined ? {} : { epoch: route.epoch }) })
   return next.slice(-BOUND)
 }
