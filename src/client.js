@@ -274,7 +274,7 @@ window.__ModuleLoader__.load({
       const [failure, setFailure] = React.useState(false)
       const { route, active, shown, disabled, saving, change } = state
       const next = nextSpeedMode(route.tiers, active)
-      const label = `${t('menu.speed')} · ${t(`menu.${shown}`)}${saving ? ` · ${t('menu.saving')}` : ''}`
+      const label = `${t('menu.speed')} · ${t(`menu.${shown}`)}`
       const hint = saving ? t('menu.saving') : disabled ? t('menu.locked') : `${t('menu.next', { mode: t(`menu.${next}`) })} ${t('menu.cost')}`
       const blocked = disabled || saving
       const onClick = async event => {

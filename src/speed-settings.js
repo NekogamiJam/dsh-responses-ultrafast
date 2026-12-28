@@ -239,8 +239,7 @@ function SpeedSettings({ store, t }) {
     conflicted && h('div', { className: 'callout warn conflict', role: 'alert' },
       h('p', null, t('settings.conflict')),
       h('button', { type: 'button', onClick: discardDraft }, t('settings.discardDraft'))),
-    officialInfo.failed && h('p', { className: 'callout warn' },
-      t('settings.officialFailed', { via: t(officialVia) })),
+    officialInfo.failed && h('p', { className: 'callout warn' }, t('settings.officialFailed')),
     providers.length === 0
       ? h('p', { className: 'callout' }, t('settings.empty'))
       : h(React.Fragment, null,
@@ -259,19 +258,12 @@ function SpeedSettings({ store, t }) {
             const rule = ruleFor(row.model)
             const preset = speedPresetOf(rule)
             const official = officialTiers(row.model, officialInfo)
-            const tiersText = official
-              ? [official.fast && t('menu.fast'), official.ultrafast && t('menu.ultrafast')].filter(Boolean).join(' · ')
-              : ''
             return h('div', { key: row.model, role: 'listitem', className: 'row' },
               h('div', { className: 'rowhead' },
                 h('span', { className: 'model' }, row.model),
                 h('span', { className: 'chips' },
                   official ? tierChips(official) : h('span', { className: 'chip muted' }, t('settings.officialNone')),
                   row.source === 'legacy' && h('span', { className: 'chip muted' }, t('settings.legacyRule')),
-                  row.source === 'hand' && h('span', { className: 'chip muted' }, t('settings.handAdded')),
-                  preset === 'follow' && (official
-                    ? h('span', { className: 'chip muted' }, t('settings.effectTiers', { tiers: tiersText }))
-                    : h('span', { className: 'chip muted' }, t('settings.effectStandard'))),
                   rule && !rule.disabled && rule.fast && rule.fast !== 'fast' &&
                     h('span', { className: 'chip muted' }, t('settings.wireFast', { value: rule.fast })),
                   rule && !rule.disabled && rule.ultrafast && rule.ultrafast !== 'ultrafast' &&
@@ -288,7 +280,7 @@ function SpeedSettings({ store, t }) {
         h('form', { className: 'add', onSubmit: addModel },
           h('label', { className: 'vh', htmlFor: addId }, t('settings.addLabel')),
           h('input', { id: addId, value: modelInput, autoComplete: 'off', spellCheck: false,
-            placeholder: t('settings.addPlaceholder'), disabled: locked,
+            placeholder: t('settings.addLabel'), disabled: locked,
             onChange: event => { setModelInput(event.target.value); setAddError(null) } }),
           h('button', { type: 'submit', disabled: locked || !isGptModel(modelInput.trim()) },
             t('settings.add')),
@@ -298,7 +290,7 @@ function SpeedSettings({ store, t }) {
           t(officialVia),
           when ? ` · ${t('settings.checkedAt', { when })}` : '',
           ` · `,
-          rules.length ? t('settings.ruleCount', { count: rules.length }) : t('settings.ruleCountZero')),
+          t('settings.ruleCount', { count: rules.length })),
         confirmReset
           ? h('div', { className: 'bar' },
             h('p', { className: 'confirm' },

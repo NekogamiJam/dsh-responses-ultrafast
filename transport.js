@@ -2,7 +2,7 @@ import { AsyncLocalStorage } from 'node:async_hooks'
 import { endpoint } from './policy.js'
 
 const sameCall = (a, b) => a.provider === b.provider && a.model === b.model && a.sessionId === b.sessionId && !b.purpose
-const badRequest = () => new Error('Responses Fast: could not apply the selected service tier to this HTTP request; switch back to Standard or check the route.')
+const badRequest = () => new Error('dsh-responses-ultrafast: Could not apply the selected service tier to this request. Switch to Standard and verify the provider’s Responses URL and model ID.')
 
 // DSH 0.3/0.4 drop samplingParams at the adapter boundary. Keep the shim
 // transparent except inside the selected stream and one confirmed URL/model.

@@ -105,13 +105,21 @@ test('the shipped client folds its own write receipt even while the catalog refr
   }
 })
 
-test('settings label lookups exist in both shipped languages', () => {
-  const keys = new Set([...bundle.matchAll(/t\('(settings\.[a-zA-Z]+)'/g)].map(match => match[1].slice(9)))
-  for (const lang of ['zh', 'en']) {
-    const { settings } = JSON.parse(readFileSync(new URL(`../locale/${lang}.json`, import.meta.url), 'utf8'))
-    for (const key of keys) assert.ok(settings[key], `${lang}: ${key}`)
-    assert.ok(settings.save && settings.restore)
+test('both shipped languages cover client labels with matching placeholders', () => {
+  const [en, zh] = ['en', 'zh'].map(lang =>
+    JSON.parse(readFileSync(new URL(`../locale/${lang}.json`, import.meta.url), 'utf8')))
+  const flatten = copy => Object.fromEntries(Object.entries(copy).flatMap(([group, labels]) =>
+    Object.entries(labels).map(([key, value]) => [`${group}.${key}`, value])))
+  const english = flatten(en), chinese = flatten(zh)
+  assert.deepEqual(Object.keys(english).sort(), Object.keys(chinese).sort())
+  const placeholders = value => [...value.matchAll(/\{([\w]+)\}/g)].map(([, key]) => key).sort()
+  for (const [key, value] of Object.entries(english)) {
+    assert.ok(value && chinese[key], key)
+    assert.deepEqual(placeholders(value), placeholders(chinese[key]), key)
   }
+  const clientKeys = [...bundle.matchAll(/\bt\('((?:settings|menu)\.[a-zA-Z]+)'/g)]
+  for (const [, key] of clientKeys) assert.ok(english[key], key)
+  assert.deepEqual(placeholders(english['settings.ruleCount']), ['count'])
 })
 
 test('the client has no speed submenu and reserves native checkmark space only on the first row', () => {
