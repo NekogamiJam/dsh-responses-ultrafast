@@ -2,7 +2,7 @@
 // upstream. No profile access, no credentials, no network: fetch is replaced in-memory.
 //
 // DSH_INSTALL_DIR anchors the host modules (running desktop install or an isolated set of
-// published components, e.g. 0.3.0-rc.5 / 0.4.0-alpha.1 / 0.4.0-alpha.2). Run with the DSH
+// published components, e.g. 0.3.0-rc.5 / 0.4.0-rc.1). Run with the DSH
 // bundled runtime (Electron with ELECTRON_RUN_AS_NODE=1) or a plain Node >= 22 that can
 // resolve the component set.
 import assert from 'node:assert/strict'
@@ -21,6 +21,8 @@ console.log(`DSH components: dsh-llm-pi-ai ${componentVersion}, node ${process.v
 const { Context } = host('@deepseek-ai/cordis')
 const { PiAiAdapter } = host('@deepseek-ai/dsh-llm-pi-ai')
 const { apply, Config } = await import('../index.js')
+const fromSchema = createRequire(host.resolve('@deepseek-ai/schemastery/package.json'))
+const { updateVolatile } = fromSchema('@deepseek-ai/cosmokit')
 
 const ctx = new Context()
 const baseURL = 'https://test.invalid/v1'
@@ -37,9 +39,18 @@ for (const [key, value] of Object.entries({
 })) { ctx.provide(key); ctx.set(key, value) }
 
 const profiles = new Map([['mock', profile]])
+let pauseAdapter
 const adapter = new PiAiAdapter({
   profiles: () => profiles,
-  resolveApiKey: async () => 'offline',
+  resolveApiKey: async () => {
+    const pause = pauseAdapter
+    if (pause) {
+      pauseAdapter = undefined
+      pause.reached.resolve()
+      await pause.release.promise
+    }
+    return 'offline'
+  },
   prepareHeaders: (request, headers) => ctx.waterfall('llm-pi-ai/request-headers', request, headers, () => headers),
 })
 const model = { id: selection.model, name: 'Test', provider: 'mock', api: profile.api, baseUrl: baseURL,
@@ -67,7 +78,8 @@ const mock = globalThis.fetch = async (input, init) => {
     { headers: { 'content-type': 'text/event-stream' } })
 }
 
-apply(ctx, Config({ routes: [route], choices }))
+const config = Config({ routes: [route], choices })
+apply(ctx, config)
 const messages = [{ role: 'user', id: 'user-1', source: { kind: 'user' }, content: [{ type: 'text', text: 'demo' }] }]
 async function run(sessionId, extra = {}) {
   const options = { ...selection, sessionId, messages,
@@ -131,7 +143,41 @@ try {
   assertTiered(fast, baseline, 'fast')
   assertTiered(ultra, calls[2], 'ultrafast')
   noTier(plain, plain)
-  console.log('PASS: real Cordis + pi-ai, Fast/UltraFast service_tier reaches the mocked HTTP Responses request, JSON and headers otherwise unchanged, standard/auxiliary/parallel isolation holds')
+
+  // Pause the Fast stream after llm/stream took its snapshot and before it
+  // reaches HTTP. Later calls for the same session should see each committed choice.
+  const sessionId = 's-fast'
+  const reached = Promise.withResolvers()
+  const release = Promise.withResolvers()
+  pauseAdapter = { reached, release }
+  const offset = calls.length
+  const inFlight = run(sessionId)
+  const choose = mode => {
+    const others = choices.filter(choice => choice.sessionId !== sessionId)
+    // Apply an already validated snapshot to the same running instance as the Loader does.
+    const next = Config({ routes: [route], choices: mode === 'standard' ? others : [
+      ...others, { ...selection, baseURL, sessionId, mode, tier: route[mode] },
+    ] })
+    updateVolatile(config.choices, next.choices)
+  }
+  try {
+    await Promise.race([reached.promise, inFlight.then(() => assert.fail('Fast stream bypassed the adapter gate'))])
+    assert.equal(calls.length, offset, 'held Fast call has not reached HTTP yet')
+    choose('ultrafast')
+    await run(sessionId)
+    assertTiered(calls[offset], baseline, 'ultrafast')
+    choose('standard')
+    await run(sessionId)
+    noTier(calls[offset + 1], baseline)
+    release.resolve()
+    await inFlight
+    assertTiered(calls[offset + 2], baseline, 'fast')
+    assert.equal(calls.length, offset + 3)
+  } finally {
+    release.resolve()
+    await Promise.allSettled([inFlight])
+  }
+  console.log('PASS: real Cordis + pi-ai, HTTP tier injection, Standard/auxiliary/parallel isolation, and same-session Fast → UltraFast → Standard snapshots hold')
 } finally {
   await ctx.fiber.dispose()
   assert.equal(globalThis.fetch, mock)

@@ -31,8 +31,9 @@ test('registers only the headless composer overlay and its own bundle configurat
     'inject:conversation.input.overlay', 'register:conversation.input.overlay:responses-fast'])
 })
 
-test('the shipped client folds its own write receipt even while the catalog refresh is pending', { timeout: 2000 }, async () => {
+test('the shipped client coalesces rapid clicks and folds both receipts without waiting for the catalog', { timeout: 2000 }, async () => {
   const catalogRequest = Promise.withResolvers()
+  const firstWrite = Promise.withResolvers()
   let entry, store, reads = 0, writes = 0, serverRevision = 7, serverChoices = [], delayedRead
   runInNewContext(bundle, { URL, AbortController, AbortSignal, setTimeout, clearTimeout,
     fetch: () => catalogRequest.promise, window: { __ModuleLoader__: { load(value) { entry = value } } } })
@@ -59,11 +60,13 @@ test('the shipped client folds its own write receipt even while the catalog refr
         async mutate(ns, [op], revision) {
           writes++
           assert.equal(ns, 'responses-fast')
-          assert.equal(revision, 7)
-          serverRevision = 8
+          assert.equal(revision, serverRevision)
+          if (writes === 1) await firstWrite.promise
+          assert.equal(op.value[0].tier, writes === 1 ? 'fast' : 'ultrafast')
+          ++serverRevision
           serverChoices = op.value
-          store.onSetting(ns, 8) // before the Host write receipt resolves
-          return { ok: true, value: { ns, revision: 8, value: { choices: op.value, routes: [] } } }
+          store.onSetting(ns, serverRevision) // before the Host write receipt resolves
+          return { ok: true, value: { ns, revision: serverRevision, value: { choices: op.value, routes: [] } } }
         },
       },
       llm: { async listConfigurableProviders() { return { ok: true, value: [{ provider, settingsNs: 'test', settingsPath: [] }] } } },
@@ -77,25 +80,36 @@ test('the shipped client folds its own write receipt even while the catalog refr
   try {
     await store.refresh()
     const pending = store.refreshOfficial()
-    await store.save('session', { provider, model, baseURL, tiers: { fast: 'fast', ultrafast: 'ultrafast' } },
-      'standard', 'fast', () => true)
-    assert.equal(store.use().revision, 8)
-    assert.equal(store.use().choices[0].tier, 'fast')
-    store.onSetting('responses-fast', 8) // echo received after the receipt, too
-    assert.equal(reads, 1)
+    const click = { owner: {}, sessionId: 'session', route: { provider, model, baseURL, tiers: { fast: 'fast', ultrafast: 'ultrafast' } },
+      stillCurrent: () => true }
+    const done = store.clickSpeed(click)
+    assert.equal(store.speed.status(click).preview, 'fast')
+    for (const mode of ['ultrafast', 'standard', 'fast', 'ultrafast']) {
+      store.clickSpeed(click)
+      assert.equal(store.speed.status(click).preview, mode)
+    }
     assert.equal(writes, 1)
+    assert.equal(store.use().choices.length, 0)
+    firstWrite.resolve()
+    await done
+    assert.equal(store.use().revision, 9)
+    assert.equal(store.use().choices[0].tier, 'ultrafast')
+    assert.equal(store.speed.status(click).preview, undefined)
+    store.onSetting('responses-fast', 9) // echo received after the receipt, too
+    assert.equal(reads, 1)
+    assert.equal(writes, 2)
     // An external update can arrive during a read taken from the old state.
     delayedRead = Promise.withResolvers()
     const oldRead = store.refresh()
-    serverRevision = 9
+    serverRevision = 10
     serverChoices = []
-    store.onSetting('responses-fast', 9)
+    store.onSetting('responses-fast', 10)
     delayedRead.resolve()
     delayedRead = null
     await oldRead
     assert.equal(reads, 3, 'one follow-up read must be queued for the newer revision')
     await store.refresh()
-    assert.equal(store.use().revision, 9)
+    assert.equal(store.use().revision, 10)
     assert.equal(store.use().choices.length, 0)
     catalogRequest.resolve(new Response(null, { status: 503 }))
     await pending

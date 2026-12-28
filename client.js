@@ -155,8 +155,8 @@ window.__ModuleLoader__.load({
         "menu.ultrafast": "UltraFast",
         "menu.cost": "Faster tiers may cost more.",
         "menu.next": "Next: {mode}.",
-        "menu.saving": "Saving speed…",
-        "menu.locked": "Try again after the session is idle and any model change is complete.",
+        "menu.saving": "Saving speed. You can keep switching.",
+        "menu.locked": "Try again after the message is submitted or the model change finishes.",
         "menu.failed": "Could not save the speed. Try again.",
         "settings.sectionLabel": "Model speed tiers",
         "settings.intro": "Overrides match the provider, full model ID, and Responses URL. When following the official catalog, the bolt appears only for models with a listed faster tier. Check your provider for support and pricing.",
@@ -212,8 +212,8 @@ window.__ModuleLoader__.load({
         "menu.ultrafast": "UltraFast",
         "menu.cost": "提速可能增加费用。",
         "menu.next": "下一档：{mode}。",
-        "menu.saving": "正在保存档位…",
-        "menu.locked": "请在会话空闲、模型切换完成后重试。",
+        "menu.saving": "正在保存档位，可继续切换。",
+        "menu.locked": "请在消息提交或模型切换完成后重试。",
         "menu.failed": "未能保存档位，请重试。",
         "settings.sectionLabel": "模型速度档位",
         "settings.intro": "覆盖规则按渠道、完整模型 ID 和 Responses 地址匹配。跟随官方目录时，闪电只在目录列出提速档的模型上显示。第三方渠道的支持情况和费用以渠道为准。",
@@ -653,23 +653,82 @@ window.__ModuleLoader__.load({
 
     const revisionConflict = code => code === 'settings-conflict' || code === 'settings/conflict'
 
-    // One revisioned Host write on the normal path. Only a rejected revision
-    // permits a re-read; it may retry the original transition, never choose a new one.
-    async function persistSpeed({ snapshot, reload, catalog, mutate }, { sessionId, route, active, next, stillCurrent }) {
+    const sameSpeedRoute = (a, b) => sameTarget(a, b) && a.tiers.fast === b.tiers.fast && a.tiers.ultrafast === b.tiers.ultrafast
+
+    // A queued click carries an explicit target, which can skip an unsent intermediate
+    // tier. On a revision conflict, never reinterpret it against another selection.
+    async function persistSpeed({ snapshot, reload, catalog, mutate }, { sessionId, route, active, next, stillCurrent, superseded }) {
       let state = snapshot(), rejectedRevision
       for (let attempt = 0; attempt < 2; attempt++) {
+        if (superseded?.()) return false
         if (attempt || !Number.isSafeInteger(state?.revision)) state = await reload(rejectedRevision)
+        if (superseded?.()) return false
         const newest = routeFor(route, state?.profiles.get(route.provider)?.baseURL, state?.rules, catalog())
-        if (!Number.isSafeInteger(state?.revision) || !state.writable || !stillCurrent() || !sameTarget(route, newest) ||
-            (next !== 'standard' && route.tiers[next] !== newest.tiers[next])) throw new Error('Selection changed')
+        if (!Number.isSafeInteger(state?.revision) || !state.writable || !stillCurrent() || !sameSpeedRoute(route, newest)) {
+          throw new Error('Selection changed')
+        }
         const saved = currentMode(state.choices, newest, sessionId)
-        if (saved === next) return
-        if (saved !== active || nextSpeedMode(newest.tiers, saved) !== next) throw new Error('Selection changed')
+        if (saved === next) return true
+        if (saved !== active) throw new Error('Selection changed')
         const choices = nextChoices(state.choices, newest, sessionId, next)
         const result = await mutate(NS, [{ op: 'set', path: ['choices'], value: choices }], state.revision)
-        if (result.ok) return
+        if (result.ok) return true
         if (attempt || !revisionConflict(result.error?.code)) throw new Error('Save failed')
         rejectedRevision = state.revision
+      }
+    }
+
+    // One writer for the shared choices document, one unsent target per composer.
+    // A preview can advance ahead of its receipt without using it as a write baseline.
+    function createSpeedQueue({ save, publish }) {
+      const queued = new Map(), failures = new Map()
+      let writing, generation = 0
+      const current = job => job?.generation === generation && !job.forgotten
+      const matches = (a, b) => current(a) && a.owner === b.owner && a.sessionId === b.sessionId && sameSpeedRoute(a.route, b.route)
+      const nextJob = () => queued.values().next().value
+      async function drain() {
+        for (let job; (job = nextJob());) {
+          queued.delete(job.owner)
+          writing = job
+          publish()
+          try {
+            const confirmed = await save({ ...job,
+              stillCurrent: () => current(job) && job.stillCurrent(),
+              superseded: () => !current(job) || matches(queued.get(job.owner), job),
+            })
+            const pending = queued.get(job.owner)
+            if (confirmed && matches(pending, job)) pending.active = job.next
+          } catch {
+            if (current(job)) {
+              if (matches(queued.get(job.owner), job)) queued.delete(job.owner)
+              failures.set(job.owner, job)
+            }
+          } finally { writing = undefined }
+        }
+        publish()
+      }
+      return {
+        click(intent) {
+          if (!intent.stillCurrent()) return
+          const pending = queued.get(intent.owner)
+          const preceding = matches(pending, intent) ? pending : matches(writing, intent) ? writing : undefined
+          queued.set(intent.owner, { ...intent, generation, active: preceding?.active ?? intent.active,
+            next: nextSpeedMode(intent.route.tiers, preceding?.next ?? intent.active) })
+          failures.delete(intent.owner)
+          if (writing) publish()
+          else return drain()
+        },
+        status(intent) {
+          const pending = queued.get(intent.owner)
+          const job = matches(pending, intent) ? pending : matches(writing, intent) ? writing : undefined
+          return { preview: job?.next, failed: matches(failures.get(intent.owner), intent) }
+        },
+        forget(owner) {
+          queued.delete(owner)
+          failures.delete(owner)
+          if (writing?.owner === owner) writing.forgotten = true
+        },
+        reset() { ++generation; queued.clear(); failures.clear() },
       }
     }
 
@@ -852,8 +911,15 @@ window.__ModuleLoader__.load({
         pendingOfficial = pull
         return pull
       }
+      const speed = createSpeedQueue({ publish, save: intent => persistSpeed({
+        snapshot: () => settings && settings.revision >= notifiedRevision ? settings : null,
+        reload: syncForWrite,
+        catalog: () => official,
+        mutate,
+      }, intent) })
       const reset = () => {
         ++connection
+        speed.reset()
         pendingRead = pendingOfficial = undefined
         notifiedRevision = -1
         followupRead = 0
@@ -866,7 +932,11 @@ window.__ModuleLoader__.load({
       }
       const get = () => snapshot
       return {
-        refresh, refreshOfficial, refreshModels, onSetting, reset, use: () => React.useSyncExternalStore(subscribe, get),
+        refresh, refreshOfficial, refreshModels, onSetting, reset, speed, use: () => React.useSyncExternalStore(subscribe, get),
+        clickSpeed(intent) {
+          if (!live || !settings?.writable) return
+          return speed.click({ ...intent, active: currentMode(settings.choices, intent.route, intent.sessionId) })
+        },
         mountSettings() {
           ++openForms
           void refreshModels()
@@ -883,65 +953,51 @@ window.__ModuleLoader__.load({
             })
           }
         },
-        save(sessionId, route, active, next, stillCurrent) {
-          const epoch = connection
-          return persistSpeed({
-            snapshot: () => settings && settings.revision >= notifiedRevision ? settings : null,
-            reload: syncForWrite,
-            catalog: () => official,
-            mutate,
-          }, { sessionId, route, active, next, stillCurrent: () => live && epoch === connection && stillCurrent() })
-        },
-        dispose() { live = false; aborted.abort(); clearTimeout(timer); subscribers.clear(); snapshot = null },
+        dispose() { live = false; speed.reset(); aborted.abort(); clearTimeout(timer); subscribers.clear(); snapshot = null },
       }
     }
 
-    function useMode({ store, directory, sessionId, useSession, useInput }) {
+    function useMode({ store, directory, sessionId, useSession, useInput }, anchor) {
       const source = directory?.store
       const subscribe = React.useCallback(listener => source?.subscribe(listener) ?? emptySubscribe(), [source])
       const get = React.useCallback(() => source?.getSnapshot() ?? emptySnapshot(), [source])
       const state = React.useSyncExternalStore(subscribe, get, get)
-      const unavailable = useSession(session => !session || session.running || session.removed || session.pendingSubmissions?.length > 0)
+      const unavailable = useSession(session => !session || session.removed || session.pendingSubmissions?.length > 0)
       const child = useSession(session => session?.subagent != null)
       const inputBusy = useInput(input => ['adjudicating', 'submitting', 'sending', 'inert'].includes(input?.phase))
       const view = store.use()
-      const [preview, setPreview] = React.useState(null)
-      const pending = React.useRef(false)
       const current = state.current
       const nativeHasModel = state.groups?.some(group => group.id === current?.provider && group.models.some(model => model.id === current.model))
       const route = !child && nativeHasModel && view?.writable ? routeFor(current, view.allProfiles.get(current.provider)?.baseURL, view.rules, view.official) : undefined
+      // Leaving a route retires its unsent clicks, even when the user later returns to it.
+      const owner = React.useMemo(() => ({}), [store, sessionId, route?.provider, route?.model, route?.baseURL, route?.tiers.fast, route?.tiers.ultrafast])
+      React.useLayoutEffect(() => () => store.speed.forget(owner), [store, owner])
       const active = route ? currentMode(view.choices, route, sessionId) : 'standard'
       const disabled = !!(unavailable || inputBusy || state.pending)
       const latest = React.useRef(null)
       latest.current = { route, disabled }
-      const change = async (mode, isPresent) => {
-        if (!route || disabled || pending.current) return
-        pending.current = true
-        setPreview({ route, mode })
-        try {
-          await store.save(sessionId, route, active, mode, () => {
-            const current = get()
-            return isPresent() && !latest.current.disabled && !current.pending && current.current?.provider === route.provider &&
-              current.current.model === route.model && sameTarget(latest.current.route, route)
-          })
-        } finally { pending.current = false; setPreview(null) }
+      const { preview, failed } = store.speed.status({ owner, sessionId, route })
+      const change = () => {
+        if (!route || disabled) return
+        store.clickSpeed({ owner, sessionId, route, stillCurrent: () => {
+          const current = get()
+          return anchor.current?.isConnected && !latest.current.disabled && !current.pending &&
+            current.current?.provider === route.provider && current.current.model === route.model && sameSpeedRoute(latest.current.route, route)
+        } })
       }
-      const shown = sameTarget(preview?.route, route) ? preview.mode : active
-      return { route, active, shown, disabled, saving: preview != null, change }
+      return { route, shown: preview ?? active, disabled, saving: preview != null, change, failed }
     }
 
     function SpeedControl({ t, surface, state, isPresent }) {
       const id = React.useId()
-      const [failure, setFailure] = React.useState(false)
-      const { route, active, shown, disabled, saving, change } = state
-      const next = nextSpeedMode(route.tiers, active)
+      const { route, shown, disabled, saving, change, failed } = state
+      const next = nextSpeedMode(route.tiers, shown)
       const label = `${t('menu.speed')} · ${t(`menu.${shown}`)}`
-      const hint = saving ? t('menu.saving') : disabled ? t('menu.locked') : `${t('menu.next', { mode: t(`menu.${next}`) })} ${t('menu.cost')}`
-      const blocked = disabled || saving
-      const onClick = async event => {
-        if (blocked) { event.preventDefault(); return }
-        setFailure(false)
-        try { await change(next, isPresent) } catch { setFailure(true) }
+      const nextHint = `${t('menu.next', { mode: t(`menu.${next}`) })} ${t('menu.cost')}`
+      const hint = disabled ? t('menu.locked') : saving ? `${t('menu.saving')} ${nextHint}` : nextHint
+      const onClick = event => {
+        if (disabled || !isPresent()) { event.preventDefault(); return }
+        change()
       }
       const onTriggerKey = event => {
         if (surface.placement !== 'corner') return
@@ -961,16 +1017,16 @@ window.__ModuleLoader__.load({
         h('span', { id: `${id}-hint`, hidden: true }, hint),
         h('button', { type: 'button', 'data-responses-fast-bolt': '', 'aria-label': label,
           role: surface.placement === 'corner' ? 'menuitem' : undefined,
-          title: `${label}. ${hint}`, 'aria-describedby': `${id}-hint`, 'aria-disabled': blocked || undefined,
+          title: `${label}. ${hint}`, 'aria-describedby': `${id}-hint`, 'aria-disabled': disabled || undefined,
           'aria-busy': saving || undefined, onKeyDown: onTriggerKey, onClick,
         }, speedGlyph(shown)),
-        failure && h('span', { role: 'alert', 'data-responses-fast-error': '' }, t('menu.failed')))
+        failed && h('span', { role: 'alert', 'data-responses-fast-error': '' }, t('menu.failed')))
     }
 
     function EffortOverlay(props) {
       const anchor = React.useRef(null)
       const [surface, setSurface] = React.useState(null)
-      const state = useMode(props)
+      const state = useMode(props, anchor)
       const eligible = !!state.route
       React.useLayoutEffect(() => {
         if (!eligible) { setSurface(null); return }

@@ -10,8 +10,8 @@
     "ultrafast": "UltraFast",
     "cost": "Faster tiers may cost more.",
     "next": "Next: {mode}.",
-    "saving": "Saving speed…",
-    "locked": "Try again after the session is idle and any model change is complete.",
+    "saving": "Saving speed. You can keep switching.",
+    "locked": "Try again after the message is submitted or the model change finishes.",
     "failed": "Could not save the speed. Try again."
   },
   "settings": {

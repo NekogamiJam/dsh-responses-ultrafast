@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { nextChoices, routeFor } from '../policy.js'
-import { persistSpeed } from '../src/speed-write.js'
+import { createSpeedQueue, persistSpeed } from '../src/speed-write.js'
 
 const catalog = { fast: ['gpt-demo'], ultrafast: ['gpt-demo'] }
 const selection = { provider: 'relay', model: 'gpt-demo' }
@@ -71,4 +71,108 @@ test('independent same choice is accepted; failed writes never cascade or bypass
   await assert.rejects(persistSpeed({ snapshot: () => null, catalog: () => catalog,
     reload: async () => state(undefined), mutate() { assert.fail('cannot write without revision') },
   }, click), /Selection changed/)
+})
+
+function heldQueue({ initial = state(7), reload, onWrite } = {}) {
+  let saved = initial
+  const writes = []
+  const queue = createSpeedQueue({ publish() {}, save: intent => persistSpeed({
+    snapshot: () => saved,
+    reload: reload ?? (() => assert.fail('unexpected reload')),
+    catalog: () => catalog,
+    async mutate(_ns, [op], revision) {
+      const gate = Promise.withResolvers()
+      const wire = { gate, intent, choices: op.value, revision }
+      writes.push(wire)
+      onWrite?.(wire)
+      const result = await gate.promise
+      if (result.ok) saved = state(revision + 1, op.value)
+      return result
+    },
+  }, intent) })
+  const intent = { owner: {}, sessionId: click.sessionId, route, stillCurrent: click.stillCurrent }
+  return { queue, intent, writes, active: () => saved?.choices?.[0]?.mode ?? 'standard',
+    click: (overrides = {}) => queue.click({ ...intent, active: saved?.choices?.[0]?.mode ?? 'standard', ...overrides }) }
+}
+
+test('an unsent target can skip the intermediate paid tier and go straight back to Standard', async () => {
+  const second = Promise.withResolvers()
+  const rig = heldQueue({ onWrite: wire => { if (wire.revision === 8) second.resolve(wire) } })
+  const done = rig.click()
+  rig.click()
+  assert.equal(rig.queue.status(rig.intent).preview, 'ultrafast')
+  rig.click()
+  assert.equal(rig.queue.status(rig.intent).preview, 'standard')
+  assert.equal(rig.writes.length, 1)
+  rig.writes[0].gate.resolve(ok())
+  const { gate, intent, choices } = await second.promise
+  assert.equal(intent.active, 'fast')
+  assert.equal(rig.active(), 'fast')
+  assert.deepEqual(choices, [])
+  gate.resolve(ok())
+  await done
+  assert.equal(rig.active(), 'standard')
+  assert.equal(rig.queue.status(rig.intent).preview, undefined)
+})
+
+test('a rejected write drops its latest queued target and keeps the last confirmed mode', async () => {
+  const rig = heldQueue({ initial: state(7, nextChoices([], route, 'session', 'fast')) })
+  const done = rig.click()
+  rig.click()
+  assert.equal(rig.queue.status(rig.intent).preview, 'standard')
+  rig.writes[0].gate.resolve({ ok: false, error: { code: 'settings/rejected' } })
+  await done
+  assert.equal(rig.writes.length, 1)
+  assert.equal(rig.active(), 'fast')
+  assert.deepEqual(rig.queue.status(rig.intent), { preview: undefined, failed: true })
+})
+
+test('a newer click supersedes an unsent save even while the preceding settings read is pending', async () => {
+  const read = Promise.withResolvers(), sent = Promise.withResolvers()
+  const rig = heldQueue({ initial: {}, reload: () => read.promise, onWrite: sent.resolve })
+  const done = rig.click()
+  rig.click()
+  assert.equal(rig.writes.length, 0)
+  read.resolve(state(7))
+  const { gate, choices, intent } = await sent.promise
+  assert.equal(intent.active, 'standard')
+  assert.equal(choices[0].mode, 'ultrafast')
+  gate.resolve(ok())
+  await done
+  assert.equal(rig.writes.length, 1)
+})
+
+test('a newer target replaces a conflicted write before any retry', async () => {
+  const reloading = Promise.withResolvers(), read = Promise.withResolvers(), sent = Promise.withResolvers()
+  const rig = heldQueue({
+    reload() { reloading.resolve(); return read.promise },
+    onWrite: wire => { if (wire.intent.next === 'ultrafast') sent.resolve(wire) },
+  })
+  const done = rig.click()
+  rig.writes[0].gate.resolve(conflict())
+  await reloading.promise
+  rig.click()
+  read.resolve(state(7))
+  const { gate, intent } = await sent.promise
+  assert.equal(intent.active, 'standard')
+  assert.deepEqual(rig.writes.map(wire => wire.intent.next), ['fast', 'ultrafast'])
+  gate.resolve(ok())
+  await done
+})
+
+test('a changed route or retired composer cannot flush a buffered old target', async () => {
+  for (const abandon of ['route', 'composer', 'connection']) {
+    const rig = heldQueue()
+    let current = true
+    const done = rig.click({ stillCurrent: () => current })
+    rig.click({ stillCurrent: () => current })
+    if (abandon === 'route') current = false
+    else if (abandon === 'composer') rig.queue.forget(rig.intent.owner)
+    else rig.queue.reset()
+    rig.writes[0].gate.resolve(ok())
+    await done
+    assert.equal(rig.writes.length, 1)
+    assert.equal(rig.active(), 'fast')
+    assert.equal(rig.queue.status(rig.intent).preview, undefined)
+  }
 })
