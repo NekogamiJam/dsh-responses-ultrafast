@@ -237,7 +237,7 @@ window.__ModuleLoader__.load({
       const subscribe = React.useCallback(listener => source?.subscribe(listener) ?? emptySubscribe(), [source])
       const get = React.useCallback(() => source?.getSnapshot() ?? emptySnapshot(), [source])
       const state = React.useSyncExternalStore(subscribe, get, get)
-      const unavailable = useSession(session => !session || session.removed || session.pendingSubmissions?.length > 0)
+      const unavailable = useSession(speedSessionUnavailable)
       const child = useSession(session => session?.subagent != null)
       const inputBusy = useInput(input => ['adjudicating', 'submitting', 'sending', 'inert'].includes(input?.phase))
       const view = store.use()

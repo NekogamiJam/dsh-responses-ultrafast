@@ -15,6 +15,15 @@ window.__ModuleLoader__.load({
     const MODES = ['standard', 'fast', 'ultrafast']
     const isGptModel = model => typeof model === 'string' && model.length <= 128 && /^(?:[a-z\d][a-z\d._-]*\/)*gpt-[a-z\d][a-z\d._-]*$/i.test(model)
 
+    function speedSessionUnavailable(session) {
+      if (!session || session.removed) return true
+      const { inbox, pendingSubmissions } = session
+      if (!inbox) return !!pendingSubmissions?.length
+      // DSH 0.4.1 shows accepted local echoes alongside Host messages. A Host
+      // queue entry alone must not prevent changing speed during an active turn.
+      return [inbox.queue, inbox.admitting, inbox.steering].some(rows => rows.some(row => 'requestId' in row))
+    }
+
     function officialTiers(model, official) {
       if (!isGptModel(model)) return undefined
       const id = model.toLowerCase().replace(/^openai\//, '')
@@ -932,7 +941,7 @@ window.__ModuleLoader__.load({
       const subscribe = React.useCallback(listener => source?.subscribe(listener) ?? emptySubscribe(), [source])
       const get = React.useCallback(() => source?.getSnapshot() ?? emptySnapshot(), [source])
       const state = React.useSyncExternalStore(subscribe, get, get)
-      const unavailable = useSession(session => !session || session.removed || session.pendingSubmissions?.length > 0)
+      const unavailable = useSession(speedSessionUnavailable)
       const child = useSession(session => session?.subagent != null)
       const inputBusy = useInput(input => ['adjudicating', 'submitting', 'sending', 'inert'].includes(input?.phase))
       const view = store.use()

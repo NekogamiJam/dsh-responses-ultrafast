@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { BOUND, currentMode, editRule, endpoint, nextChoices, nextSpeedMode, profileDetails, resolveRoute as resolve, routeFor } from '../policy.js'
+import { BOUND, currentMode, editRule, endpoint, nextChoices, nextSpeedMode, profileDetails, resolveRoute as resolve, routeFor, speedSessionUnavailable } from '../policy.js'
 import { bundledCatalog } from '../official-snapshot.js'
 
 const resolveRoute = (selection, directory, views, rules, official = bundledCatalog) => resolve(selection, directory, views, rules, official)
@@ -12,6 +12,12 @@ const views = (api = 'openai-responses', url = baseURL) => [
   { ns: 'pi-ai', base: { providers: { muze: { api } } }, value: { providers: { muze: { baseURL: url } } } },
 ]
 
+test('pending local submissions disable speed across old and new session snapshots', () => {
+  assert.equal(speedSessionUnavailable({ removed: false, pendingSubmissions: [{ requestId: 'x' }] }), true)
+  assert.equal(speedSessionUnavailable({ removed: false, inbox: { queue: [], admitting: [], steering: [], hasUnsettled: true } }), false)
+  assert.equal(speedSessionUnavailable({ removed: false, inbox: { queue: [], admitting: [{ requestId: 'x' }], steering: [], hasUnsettled: true } }), true)
+  assert.equal(speedSessionUnavailable({ removed: false, inbox: { queue: [{ source: 'host' }], admitting: [], steering: [], hasUnsettled: true } }), false)
+})
 test('official IDs apply to every configured HTTP Responses endpoint, not an endpoint allowlist', () => {
   const route = resolveRoute(target, dir, views())
   assert.deepEqual(route.tiers, { fast: 'fast', ultrafast: 'ultrafast' })
