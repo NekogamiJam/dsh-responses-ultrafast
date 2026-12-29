@@ -1,4 +1,4 @@
-import { NS, currentMode, nextChoices, nextSpeedMode, revisionConflict, routeFor, sameSpeedRoute } from '../policy.js'
+import { SETTINGS_CONFLICT, currentMode, nextChoices, nextSpeedMode, routeFor, sameSpeedRoute } from '../policy.js'
 
 // A queued click carries an explicit target, which can skip an unsent intermediate
 // tier. On a revision conflict, never reinterpret it against another selection.
@@ -17,9 +17,9 @@ export async function persistSpeed({ snapshot, reload, catalog, mutate }, { sess
     if (saved === next) return true
     if (saved !== active) throw new Error('Selection changed')
     const choices = nextChoices(state.choices, newest, sessionId, next)
-    const result = await mutate(NS, [{ op: 'set', path: ['choices'], value: choices }], state.revision)
+    const result = await mutate([{ op: 'set', path: ['choices'], value: choices }], state.revision)
     if (result.ok) return true
-    if (attempt || !revisionConflict(result.error?.code)) throw new Error('Save failed')
+    if (attempt || result.error.code !== SETTINGS_CONFLICT) throw new Error('Save failed')
     rejectedRevision = state.revision
   }
 }

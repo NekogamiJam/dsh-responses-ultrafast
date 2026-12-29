@@ -1,7 +1,6 @@
 import { realpathSync } from 'node:fs'
 import { createRequire } from 'node:module'
-import { homedir } from 'node:os'
-import { isAbsolute, join, resolve } from 'node:path'
+import { join, resolve } from 'node:path'
 import { NS, currentMode, resolveRoute, sameModel, speedRoute } from './policy.js'
 import { bundledCatalog, CATALOG_PATH } from './official-snapshot.js'
 import { createOfficialCatalog } from './official-catalog.js'
@@ -50,17 +49,11 @@ export const Config = z.object({
 export async function apply(ctx, config) {
   const modelSelection = await ctx.sessionProjections.register(
     createSelectionProjection(hostPackage('@deepseek-ai/dsh-session-projection', 'zod').z))
-  if (typeof ctx.settings.configure === 'function') {
-    ctx.effect(() => ctx.settings.configure({ auto: false }, ctx.fiber), 'Use the bundle’s own settings page')
-  }
-  const homePath = ctx.get('dshHomePath')
-  const home = process.env.DSH_HOME
-  const directory = typeof homePath === 'function' ? homePath('cache', 'dsh-responses-ultrafast') :
-    join(home && isAbsolute(home) ? home : join(homedir(), '.dsh'), 'cache', 'dsh-responses-ultrafast')
+  ctx.effect(() => ctx.settings.configure({ auto: false }, ctx.fiber), 'Use the bundle’s own settings page')
   let catalog = () => bundledCatalog
-  ctx.inject(['webServer'], scope => {
+  ctx.inject(['webServer', 'dshHomePath'], scope => {
     scope.effect(() => {
-      const official = createOfficialCatalog({ directory })
+      const official = createOfficialCatalog({ directory: scope.dshHomePath('cache', 'dsh-responses-ultrafast') })
       const dispose = scope.webServer.register({ kind: 'exact', path: CATALOG_PATH, async resource() {
         // Derived public document data only. Same authenticated resource
         // contract on HTTP and desktop; no provider metadata or write methods.

@@ -1,6 +1,6 @@
 {
   "name": "dsh-responses-ultrafast",
-  "version": "0.2.7",
+  "version": "0.2.8",
   "license": "MIT",
   "repository": { "type": "git", "url": "git+https://github.com/NekogamiJam/dsh-responses-ultrafast.git" },
   "bugs": "https://github.com/NekogamiJam/dsh-responses-ultrafast/issues",

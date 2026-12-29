@@ -1,4 +1,4 @@
-import { NS, currentMode, nextChoices, revisionConflict, sameSpeedRoute } from './policy.js'
+import { NS, currentMode, nextChoices, sameSpeedRoute } from './policy.js'
 
 const labels = { standard: 'Standard', fast: 'Fast', ultrafast: 'UltraFast' }
 const error = text => ({ kind: 'error', text })
@@ -43,7 +43,7 @@ export function speedCommand(settings, read) {
       try {
         await settings.mutate(NS, [{ op: 'set', path: ['choices'], value: nextChoices(choices, route, agent.id, next) }], revision)
       } catch (cause) {
-        if (!attempt && revisionConflict(cause?.code)) continue
+        if (!attempt && cause?.code === 'SETTINGS_CONFLICT') continue
         return error('Could not save the speed. Try again.')
       }
       if (!sameSpeedRoute(route, read(agent).route)) return error('The model or its speed options changed. Try again.')

@@ -137,25 +137,21 @@ window.__ModuleLoader__.load({
           if (settings?.providerNamespaces.has(ns)) { requestRefresh(true); void refreshModels() }
           return
         }
-        if (Number.isSafeInteger(revision)) notifiedRevision = Math.max(notifiedRevision, revision)
+        notifiedRevision = Math.max(notifiedRevision, revision)
         // Local saves already return the canonical namespace; skip the echo.
-        if (!writes && (!Number.isSafeInteger(revision) || revision > (settings?.revision ?? -1))) requestRefresh(!Number.isSafeInteger(revision))
+        if (!writes && revision > (settings?.revision ?? -1)) requestRefresh()
       }
-      const mutate = async (ns, operations, revision) => {
+      const mutate = async (operations, revision) => {
         if (!live) throw new Error('Settings unavailable')
         const epoch = connection
         ++writes
         try {
-          const result = await remote.settings.mutate(ns, operations, revision)
+          const result = await remote.settings.mutate(NS, operations, revision)
           if (!live || epoch !== connection) throw new Error('Connection changed')
-          const view = result.ok && result.value
-          if (view?.ns === NS && Number.isSafeInteger(view.revision)) {
-            if (settings && view.revision >= settings.revision) {
-              settings = { ...settings, revision: view.revision, rules: view.value?.routes ?? [], choices: view.value?.choices ?? [] }
-              publish()
-            }
-          } else if (result.ok) {
-            if (!await refresh()) throw new Error('Missing settings receipt')
+          if (result.ok && settings && result.value.revision >= settings.revision) {
+            const { revision, value } = result.value
+            settings = { ...settings, revision, rules: value?.routes ?? [], choices: value?.choices ?? [] }
+            publish()
           }
           return result
         } catch (error) {
@@ -225,12 +221,11 @@ window.__ModuleLoader__.load({
         },
         async saveRules(rules, expectedRevision) {
           if (!Number.isSafeInteger(expectedRevision)) throw new Error('Missing settings revision')
-          const result = await mutate(NS, [{ op: 'set', path: ['routes'], value: rules }], expectedRevision)
+          const result = await mutate([{ op: 'set', path: ['routes'], value: rules }], expectedRevision)
           if (!result.ok) {
-            if (revisionConflict(result.error?.code)) void refresh()
-            throw Object.assign(new Error('Could not save routes'), {
-              code: revisionConflict(result.error?.code) ? 'settings-conflict' : 'settings-rejected',
-            })
+            const { code } = result.error
+            if (code === SETTINGS_CONFLICT) void refresh()
+            throw Object.assign(new Error('Could not save routes'), { code })
           }
         },
         dispose() { live = false; speed.reset(); aborted.abort(); clearTimeout(timer); subscribers.clear(); snapshot = null },

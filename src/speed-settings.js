@@ -102,35 +102,35 @@ function SpeedSettings({ store, t }) {
   const selectId = React.useId()
   const addId = React.useId()
 
-  const profiles = state && (state.profiles instanceof Map
-    ? state.profiles
-    : new Map(Object.entries(state.profiles ?? {})))
-  const providers = profiles ? [...profiles.entries()] : []
-  const rules = state && Array.isArray(state.rules) ? state.rules : []
-  const officialInfo = (state && state.official) || {}
-  const writable = !!(state && state.writable)
-  const activeId = providerId && profiles?.has(providerId) ? providerId : providers[0]?.[0] ?? null
-  const profile = activeId != null ? profiles.get(activeId) : undefined
-  const baseURL = typeof profile?.baseURL === 'string' ? profile.baseURL : ''
-  const currentRules = draft ?? rules
-  const busy = saving || !state
-  const locked = busy || !writable || conflicted
+  if (!state) {
+    return h('section', { 'data-responses-fast-settings': '', 'aria-busy': true },
+      h('style', null, speedSettingsCss),
+      h('p', { className: 'callout', role: 'status' }, everLoaded ? t('settings.unloaded') : t('settings.loading')),
+      h('div', { className: 'bar' },
+        h('button', { type: 'button', onClick: () => { void store.refresh() } }, t('settings.retry'))))
+  }
 
-  const ruleFor = model => currentRules.find(rule =>
-    rule.provider === activeId && rule.model === model && endpoint(rule.baseURL) === endpoint(baseURL))
+  const { profiles, rules, official: officialInfo, writable } = state
+  const providers = [...profiles]
+  const activeId = profiles.has(providerId) ? providerId : providers[0]?.[0]
+  const profile = profiles.get(activeId)
+  const baseURL = profile?.baseURL
+  const currentRules = draft ?? rules
+  const locked = saving || !writable || conflicted
+  const ruleFor = model => currentRules.find(rule => matchesRule(rule, { provider: activeId, model, baseURL }))
 
   const rows = (() => {
     if (!profile) return []
     const seen = new Set()
     const result = []
-    for (const model of Array.isArray(profile.models) ? profile.models : []) {
-      if (!isGptModel(model) || seen.has(model)) continue
+    for (const model of profile.models) {
+      if (seen.has(model)) continue
       seen.add(model)
       result.push({ model, source: 'listed' })
     }
     for (const rule of currentRules) {
       if (rule.provider !== activeId || !isGptModel(rule.model) || seen.has(rule.model)) continue
-      if (endpoint(rule.baseURL) !== endpoint(baseURL)) continue
+      if (endpoint(rule.baseURL) !== baseURL) continue
       seen.add(rule.model)
       result.push({ model: rule.model, source: 'legacy' })
     }
@@ -143,50 +143,27 @@ function SpeedSettings({ store, t }) {
   })()
 
   const setPreset = (model, next) => {
-    if (!state || locked) return
+    if (locked) return
     setNotice(null)
-    setEditRevision(prev => prev ?? state.revision ?? null)
+    setEditRevision(prev => prev ?? state.revision)
     setDraft(prev => editRule(prev ?? rules, { provider: activeId, model, baseURL }, next))
   }
 
-  const save = async () => {
-    if (!state || !writable || saving || conflicted || draft === null) return
+  async function submitRules(reset = false) {
+    if (locked || (!reset && draft === null)) return
+    if (reset) setConfirmReset(false)
     setSaving(true)
     setNotice(null)
     try {
-      // Only the revision captured when editing started. After a conflict the
-      // draft is never re-based onto newer rules; saving stays locked until
-      // the draft is discarded and re-edited, so another window's changes
-      // cannot be silently overwritten.
-      await store.saveRules(draft, editRevision)
+      // A conflicting draft stays intact and can only be discarded, never rebased silently.
+      await store.saveRules(reset ? [] : draft, draft === null ? state.revision : editRevision)
       setDraft(null)
       setEditRevision(null)
       setConfirmReset(false)
-      setNotice({ kind: 'ok', key: 'settings.saved' })
+      setNotice({ kind: 'ok', key: reset ? 'settings.restored' : 'settings.saved' })
     } catch (error) {
-      if (error && error.code === 'settings-conflict') setConflicted(true)
-      else setNotice({ kind: 'error', key: 'settings.saveFailed' })
-    } finally {
-      setSaving(false)
-    }
-  }
-
-  const restoreDefaults = async () => {
-    if (!state || !writable || saving || conflicted) return
-    setConfirmReset(false)
-    const backup = { draft, editRevision }
-    setSaving(true)
-    setNotice(null)
-    try {
-      await store.saveRules([], editRevision ?? state.revision) // clears everything, hidden rules included
-      setDraft(null)
-      setEditRevision(null)
-      setNotice({ kind: 'ok', key: 'settings.restored' })
-    } catch (error) {
-      setDraft(backup.draft)
-      setEditRevision(backup.editRevision)
-      if (error && error.code === 'settings-conflict') setConflicted(true)
-      else setNotice({ kind: 'error', key: 'settings.restoreFailed' })
+      if (error?.code === SETTINGS_CONFLICT) setConflicted(true)
+      else setNotice({ kind: 'error', key: reset ? 'settings.restoreFailed' : 'settings.saveFailed' })
     } finally {
       setSaving(false)
     }
@@ -210,14 +187,6 @@ function SpeedSettings({ store, t }) {
     setAddError(null)
     setModelInput('')
     setHandAdded(prev => ({ ...prev, [activeId]: [...(prev[activeId] ?? []), id] }))
-  }
-
-  if (!state) {
-    return h('section', { 'data-responses-fast-settings': '', 'aria-busy': true },
-      h('style', null, speedSettingsCss),
-      h('p', { className: 'callout', role: 'status' }, everLoaded ? t('settings.unloaded') : t('settings.loading')),
-      h('div', { className: 'bar' },
-        h('button', { type: 'button', onClick: () => { void store.refresh() } }, t('settings.retry'))))
   }
 
   const officialVia = ({ live: 'settings.officialLive', cache: 'settings.officialCache',
@@ -247,7 +216,7 @@ function SpeedSettings({ store, t }) {
           providers.length > 1
             ? h(React.Fragment, null,
               h('label', { htmlFor: selectId }, t('settings.providerLabel')),
-              h('select', { id: selectId, value: activeId ?? '', disabled: busy,
+              h('select', { id: selectId, value: activeId ?? '', disabled: saving,
                 onChange: event => { setProviderId(event.target.value); setAddError(null) } },
                 providers.map(([id, entry]) => h('option', { key: id, value: id }, entry?.name || id))))
             : h('p', null, h('strong', null, profile?.name || activeId)),
@@ -295,9 +264,9 @@ function SpeedSettings({ store, t }) {
           ? h('div', { className: 'bar' },
             h('p', { className: 'confirm' },
               h('strong', null, t('settings.restoreConfirmTitle')), ' ', t('settings.restoreConfirmBody')),
-            h('button', { type: 'button', className: 'primary', onClick: restoreDefaults,
+            h('button', { type: 'button', className: 'primary', onClick: () => { void submitRules(true) },
               disabled: locked }, t('settings.restoreGo')),
-            h('button', { type: 'button', onClick: () => setConfirmReset(false), disabled: busy },
+            h('button', { type: 'button', onClick: () => setConfirmReset(false), disabled: saving },
               t('settings.cancel')))
           : h('div', { className: 'bar' },
             notice && h('p', { role: notice.kind === 'ok' ? 'status' : 'alert',
@@ -305,7 +274,7 @@ function SpeedSettings({ store, t }) {
             draft !== null && h('span', { className: 'unsaved' }, t('settings.unsaved')),
             h('button', { type: 'button', onClick: () => setConfirmReset(true),
               disabled: locked }, t('settings.restore')),
-            h('button', { type: 'button', className: 'primary', onClick: () => { void save() },
+            h('button', { type: 'button', className: 'primary', onClick: () => { void submitRules() },
               disabled: locked || draft === null },
               saving ? t('settings.saving') : t('settings.save'))))
 }

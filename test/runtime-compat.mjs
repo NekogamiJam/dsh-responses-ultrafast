@@ -16,10 +16,12 @@ const root = process.argv[2] ? pathToFileURL(resolve(process.argv[2]) + '/') : n
 const manifest = JSON.parse(readFileSync(new URL('package.json', root), 'utf8'))
 const current = getDshRuntimeVersion()
 assert.equal(current, cliManifest.version)
-for (const version of [current, '0.3.0-rc.5', '0.4.0-rc.1', '0.4.0', '0.4.1-rc.1', '0.4.9']) {
+if (process.env.DSH_VERSION) assert.equal(current, process.env.DSH_VERSION)
+assert.equal(manifest.engines.dsh, '>=0.3.0-0 <0.5.0-0')
+for (const version of [current, '0.3.0-0', '0.3.0', '0.3.1-alpha.1', '0.4.0', '0.4.1-alpha.1', '0.4.99']) {
   assert.equal(evaluatePluginCompatibility(manifest, {}, version), undefined, `DSH must admit ${version}`)
 }
-for (const version of ['0.2.99', '0.5.0-alpha.1', '0.5.0', '0.5.1-rc.1', '1.0.0']) {
+for (const version of ['0.2.99', '0.5.0-0', '0.5.0-alpha.1', '0.5.0', '0.5.1-rc.1', '1.0.0']) {
   assert.equal(evaluatePluginCompatibility(manifest, {}, version)?.requirements['engines.dsh'], manifest.engines.dsh,
     `DSH must refuse ${version}`)
 }
@@ -46,4 +48,29 @@ const client = loaded.factory(id => {
 })
 const association = current.startsWith('0.4.') ? ':' : '.'
 for (const key of [`remote${association}settings`, `remote${association}llm`]) assert.ok(client.inject.includes(key), key)
-console.log(`PASS DSH ${current} / ${manifest.version}: official version matcher, ${process.resourcesPath ? 'desktop' : 'linked CLI'} Host import and Client service keys`)
+const { Context } = cordis
+const { SettingsForms, SettingsConflictError } = require('@deepseek-ai/dsh-settings')
+const { SettingsController } = require('@deepseek-ai/dsh-api-settings-controller')
+assert.equal(typeof SettingsForms.prototype.configure, 'function')
+const ctx = new Context()
+let revision = 1
+const conflict = new SettingsConflictError('responses-fast', 1, 2)
+assert.equal(conflict.code, 'SETTINGS_CONFLICT')
+ctx.provide('settings')
+ctx.set('settings', {
+  describe: () => [{ ns: 'responses-fast', revision, value: { routes: [], choices: [] } }],
+  async mutate(_ns, _operations, expectedRevision) {
+    if (expectedRevision !== revision) throw conflict
+    ++revision
+  },
+})
+try {
+  const settings = new SettingsController(ctx)
+  const operations = [{ op: 'set', path: ['choices'], value: [] }]
+  const receipt = await settings.mutate('responses-fast', operations, 1)
+  assert.equal(receipt.ns, 'responses-fast')
+  assert.equal(receipt.revision, 2)
+  assert.deepEqual(receipt.value, { routes: [], choices: [] })
+  await assert.rejects(settings.mutate('responses-fast', operations, 1), { code: 'settings/conflict' })
+} finally { await ctx.fiber.dispose() }
+console.log(`PASS DSH ${current} / ${manifest.version}: official version matcher, ${process.resourcesPath ? 'desktop' : 'linked CLI'} Host import, Client service keys and settings write contract`)

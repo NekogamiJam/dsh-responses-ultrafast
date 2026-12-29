@@ -13,15 +13,45 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    permissions:
+      contents: read
+    outputs:
+      matrix: ${{ steps.versions.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - run: npm run check
+      - run: npm test
+      - name: Discover every published DSH version admitted by engines.dsh
+        id: versions
+        shell: bash
+        run: |
+          set -euo pipefail
+          registry=https://registry.npmjs.org/
+          range=$(node -p 'require("./package.json").engines.dsh')
+          versions=$(npm view @deepseek-ai/dsh versions --json --registry="$registry" | node -e 'process.stdout.write(JSON.parse(require("fs").readFileSync(0)).join(" "))')
+          admitted=$(npm exec --yes --registry="$registry" --package=semver@7.7.4 -- semver --include-prerelease --range "$range" $versions)
+          matrix=$(printf '%s\n' "$admitted" | node -e '
+            const versions = require("fs").readFileSync(0, "utf8").trim().split("\n")
+            const latestByMinor = new Map(versions.map(dsh => [dsh.split(".").slice(0, 2).join("."), dsh]))
+            const jobs = (os, versions) => Array.from(versions, dsh => ({ os, dsh }))
+            console.log(JSON.stringify({ include: [...jobs("ubuntu-latest", versions), ...jobs("windows-latest", latestByMinor.values())] }))
+          ')
+          printf 'matrix=%s\n' "$matrix" >> "$GITHUB_OUTPUT"
+
   test:
+    needs: check
     strategy:
       fail-fast: false
-      matrix:
-        include:
-          - os: windows-latest
-            dsh: '0.3.0-rc.5'
-          - os: ubuntu-latest
-            dsh: '0.4.0-rc.1'
+      matrix: ${{ fromJSON(needs.check.outputs.matrix) }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     permissions:
@@ -34,9 +64,7 @@ jobs:
         with:
           node-version: '24'
           package-manager-cache: false
-      - run: npm run check
-      - run: npm test
-      - name: Verify compatibility and mocked Responses on published DSH components
+      - name: Verify the published DSH runtime, commands and HTTP Responses adapter
         shell: bash
         env:
           DSH_VERSION: ${{ matrix.dsh }}

@@ -20,7 +20,7 @@ test('normal click immediately dispatches one CAS write without loading settings
     snapshot: () => state(7), reload() { assert.fail('no reload') }, catalog: () => catalog,
     mutate(...args) { calls.push(args); return done.promise },
   }, click)
-  assert.deepEqual(calls, [['responses-fast', [{ op: 'set', path: ['choices'], value: [
+  assert.deepEqual(calls, [[[{ op: 'set', path: ['choices'], value: [
     { ...selection, baseURL, sessionId: 'session', mode: 'fast', tier: 'fast' },
   ] }], 7]])
   done.resolve(ok())
@@ -34,7 +34,7 @@ test('after a conflict, retry only the same transition and keep another sessionâ
   await persistSpeed({
     snapshot: () => state(2), catalog: () => catalog,
     async reload(rejected) { reloads.push(rejected); return state(3, other) },
-    async mutate(_ns, ops, revision) {
+    async mutate(ops, revision) {
       revisions.push(revision)
       if (revision === 2) return conflict()
       assert.deepEqual(ops[0].value, nextChoices(other, route, 'session', 'fast'))
@@ -80,7 +80,7 @@ function heldQueue({ initial = state(7), reload, onWrite } = {}) {
     snapshot: () => saved,
     reload: reload ?? (() => assert.fail('unexpected reload')),
     catalog: () => catalog,
-    async mutate(_ns, [op], revision) {
+    async mutate([op], revision) {
       const gate = Promise.withResolvers()
       const wire = { gate, intent, choices: op.value, revision }
       writes.push(wire)

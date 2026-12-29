@@ -21,7 +21,7 @@ const upstream = globalThis.fetch = async url => {
     { headers: { 'Content-Type': 'text/markdown' } })
 }
 for (const [key, value] of Object.entries({
-  settings: { describe: () => [] }, llm: { listConfigurableProviders: () => [] },
+  settings: { describe: () => [], configure: () => () => {} }, llm: { listConfigurableProviders: () => [] },
   agents: { get: () => undefined }, sessionProjections: { register: async () => ({}) },
   dshHomePath: () => dir, webServer: { register(spec) {
     assert.equal(spec.kind, 'exact')

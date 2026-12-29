@@ -1,7 +1,7 @@
 // Shared by Host and Web; no I/O or credentials.
 export const NS = 'responses-fast'
 export const SELECTION = 'responsesSpeedSelection'
-export const revisionConflict = code => code === 'SETTINGS_CONFLICT' || code === 'settings-conflict' || code === 'settings/conflict'
+export const SETTINGS_CONFLICT = 'settings/conflict'
 export const PROTOCOL = 'openai-responses'
 export const BOUND = 256
 export const MODES = ['standard', 'fast', 'ultrafast']
@@ -25,17 +25,14 @@ export function endpoint(input) {
   } catch { return undefined }
 }
 
-export function getIn(data, path) {
-  if (!Array.isArray(path)) return undefined
-  return path.reduce((node, key) => node != null && Object.hasOwn(node, key) ? node[key] : undefined, data)
-}
-
+const getIn = (data, path) => path.reduce((node, key) => node != null && Object.hasOwn(node, key) ? node[key] : undefined, data)
 const validTier = value => typeof value === 'string' && /^[a-z][a-z0-9_-]{0,31}$/.test(value) && !['default', 'auto'].includes(value)
+export const matchesRule = (rule, target) => rule.provider === target.provider && rule.model === target.model && endpoint(rule.baseURL) === target.baseURL
 
 export function tiersFor(route, rules, official) {
-  const { provider, model, baseURL } = route
+  const { model } = route
   if (!isGptModel(model)) return undefined
-  const rule = rules?.find(x => x.provider === provider && x.model === model && endpoint(x.baseURL) === baseURL)
+  const rule = rules?.find(row => matchesRule(row, route))
   if (rule) {
     if (rule.disabled) return undefined
     const fast = validTier(rule.fast) ? rule.fast : undefined
@@ -69,8 +66,6 @@ export function profileDetails(entry, views) {
     models, configured: !!(saved || defaults), explicitModels: Array.isArray(configured) }
 }
 
-export const resolveProfile = (entry, views) => profileDetails(entry, views)?.baseURL
-
 export function routeFor(selection, baseURL, rules, official) {
   if (!selection?.provider || !selection.model || !baseURL) return undefined
   const { provider, model } = selection
@@ -81,7 +76,7 @@ export function routeFor(selection, baseURL, rules, official) {
 
 export function resolveRoute(selection, directory, views, rules, official) {
   const entry = directory?.find(row => row.provider === selection?.provider)
-  return routeFor(selection, resolveProfile(entry, views), rules, official)
+  return routeFor(selection, profileDetails(entry, views)?.baseURL, rules, official)
 }
 
 export const sameModel = (a, b) => !!a && !!b && a.provider === b.provider && a.model === b.model
@@ -97,9 +92,10 @@ export function speedRoute(route, selection) {
 
 export function editRule(rules, target, preset) {
   const { provider, model, baseURL } = target
-  const matches = rule => rule.provider === provider && rule.model === model && endpoint(rule.baseURL) === baseURL
+  const matches = rule => matchesRule(rule, target)
+  const remaining = rules.filter(rule => !matches(rule))
+  if (preset === 'follow') return remaining
   const prior = rules.find(matches)
-  if (preset === 'follow') return rules.filter(rule => !matches(rule))
   if (!['standard', 'fast', 'ultrafast', 'both'].includes(preset) || !provider || !isGptModel(model) || !baseURL || endpoint(baseURL) !== baseURL) {
     throw new Error('Invalid speed override')
   }
@@ -118,7 +114,7 @@ export function editRule(rules, target, preset) {
       else row.ultrafast = 'ultrafast'
     }
   }
-  return [...rules.filter(rule => !matches(rule)), row]
+  return [...remaining, row]
 }
 
 export function currentMode(choices, route, sessionId) {

@@ -9,7 +9,7 @@ window.__ModuleLoader__.load({
     // Shared by Host and Web; no I/O or credentials.
     const NS = 'responses-fast'
     const SELECTION = 'responsesSpeedSelection'
-    const revisionConflict = code => code === 'SETTINGS_CONFLICT' || code === 'settings-conflict' || code === 'settings/conflict'
+    const SETTINGS_CONFLICT = 'settings/conflict'
     const PROTOCOL = 'openai-responses'
     const BOUND = 256
     const MODES = ['standard', 'fast', 'ultrafast']
@@ -33,17 +33,14 @@ window.__ModuleLoader__.load({
       } catch { return undefined }
     }
 
-    function getIn(data, path) {
-      if (!Array.isArray(path)) return undefined
-      return path.reduce((node, key) => node != null && Object.hasOwn(node, key) ? node[key] : undefined, data)
-    }
-
+    const getIn = (data, path) => path.reduce((node, key) => node != null && Object.hasOwn(node, key) ? node[key] : undefined, data)
     const validTier = value => typeof value === 'string' && /^[a-z][a-z0-9_-]{0,31}$/.test(value) && !['default', 'auto'].includes(value)
+    const matchesRule = (rule, target) => rule.provider === target.provider && rule.model === target.model && endpoint(rule.baseURL) === target.baseURL
 
     function tiersFor(route, rules, official) {
-      const { provider, model, baseURL } = route
+      const { model } = route
       if (!isGptModel(model)) return undefined
-      const rule = rules?.find(x => x.provider === provider && x.model === model && endpoint(x.baseURL) === baseURL)
+      const rule = rules?.find(row => matchesRule(row, route))
       if (rule) {
         if (rule.disabled) return undefined
         const fast = validTier(rule.fast) ? rule.fast : undefined
@@ -77,8 +74,6 @@ window.__ModuleLoader__.load({
         models, configured: !!(saved || defaults), explicitModels: Array.isArray(configured) }
     }
 
-    const resolveProfile = (entry, views) => profileDetails(entry, views)?.baseURL
-
     function routeFor(selection, baseURL, rules, official) {
       if (!selection?.provider || !selection.model || !baseURL) return undefined
       const { provider, model } = selection
@@ -89,7 +84,7 @@ window.__ModuleLoader__.load({
 
     function resolveRoute(selection, directory, views, rules, official) {
       const entry = directory?.find(row => row.provider === selection?.provider)
-      return routeFor(selection, resolveProfile(entry, views), rules, official)
+      return routeFor(selection, profileDetails(entry, views)?.baseURL, rules, official)
     }
 
     const sameModel = (a, b) => !!a && !!b && a.provider === b.provider && a.model === b.model
@@ -105,9 +100,10 @@ window.__ModuleLoader__.load({
 
     function editRule(rules, target, preset) {
       const { provider, model, baseURL } = target
-      const matches = rule => rule.provider === provider && rule.model === model && endpoint(rule.baseURL) === baseURL
+      const matches = rule => matchesRule(rule, target)
+      const remaining = rules.filter(rule => !matches(rule))
+      if (preset === 'follow') return remaining
       const prior = rules.find(matches)
-      if (preset === 'follow') return rules.filter(rule => !matches(rule))
       if (!['standard', 'fast', 'ultrafast', 'both'].includes(preset) || !provider || !isGptModel(model) || !baseURL || endpoint(baseURL) !== baseURL) {
         throw new Error('Invalid speed override')
       }
@@ -126,7 +122,7 @@ window.__ModuleLoader__.load({
           else row.ultrafast = 'ultrafast'
         }
       }
-      return [...rules.filter(rule => !matches(rule)), row]
+      return [...remaining, row]
     }
 
     function currentMode(choices, route, sessionId) {
@@ -456,35 +452,35 @@ window.__ModuleLoader__.load({
       const selectId = React.useId()
       const addId = React.useId()
 
-      const profiles = state && (state.profiles instanceof Map
-        ? state.profiles
-        : new Map(Object.entries(state.profiles ?? {})))
-      const providers = profiles ? [...profiles.entries()] : []
-      const rules = state && Array.isArray(state.rules) ? state.rules : []
-      const officialInfo = (state && state.official) || {}
-      const writable = !!(state && state.writable)
-      const activeId = providerId && profiles?.has(providerId) ? providerId : providers[0]?.[0] ?? null
-      const profile = activeId != null ? profiles.get(activeId) : undefined
-      const baseURL = typeof profile?.baseURL === 'string' ? profile.baseURL : ''
-      const currentRules = draft ?? rules
-      const busy = saving || !state
-      const locked = busy || !writable || conflicted
+      if (!state) {
+        return h('section', { 'data-responses-fast-settings': '', 'aria-busy': true },
+          h('style', null, speedSettingsCss),
+          h('p', { className: 'callout', role: 'status' }, everLoaded ? t('settings.unloaded') : t('settings.loading')),
+          h('div', { className: 'bar' },
+            h('button', { type: 'button', onClick: () => { void store.refresh() } }, t('settings.retry'))))
+      }
 
-      const ruleFor = model => currentRules.find(rule =>
-        rule.provider === activeId && rule.model === model && endpoint(rule.baseURL) === endpoint(baseURL))
+      const { profiles, rules, official: officialInfo, writable } = state
+      const providers = [...profiles]
+      const activeId = profiles.has(providerId) ? providerId : providers[0]?.[0]
+      const profile = profiles.get(activeId)
+      const baseURL = profile?.baseURL
+      const currentRules = draft ?? rules
+      const locked = saving || !writable || conflicted
+      const ruleFor = model => currentRules.find(rule => matchesRule(rule, { provider: activeId, model, baseURL }))
 
       const rows = (() => {
         if (!profile) return []
         const seen = new Set()
         const result = []
-        for (const model of Array.isArray(profile.models) ? profile.models : []) {
-          if (!isGptModel(model) || seen.has(model)) continue
+        for (const model of profile.models) {
+          if (seen.has(model)) continue
           seen.add(model)
           result.push({ model, source: 'listed' })
         }
         for (const rule of currentRules) {
           if (rule.provider !== activeId || !isGptModel(rule.model) || seen.has(rule.model)) continue
-          if (endpoint(rule.baseURL) !== endpoint(baseURL)) continue
+          if (endpoint(rule.baseURL) !== baseURL) continue
           seen.add(rule.model)
           result.push({ model: rule.model, source: 'legacy' })
         }
@@ -497,50 +493,27 @@ window.__ModuleLoader__.load({
       })()
 
       const setPreset = (model, next) => {
-        if (!state || locked) return
+        if (locked) return
         setNotice(null)
-        setEditRevision(prev => prev ?? state.revision ?? null)
+        setEditRevision(prev => prev ?? state.revision)
         setDraft(prev => editRule(prev ?? rules, { provider: activeId, model, baseURL }, next))
       }
 
-      const save = async () => {
-        if (!state || !writable || saving || conflicted || draft === null) return
+      async function submitRules(reset = false) {
+        if (locked || (!reset && draft === null)) return
+        if (reset) setConfirmReset(false)
         setSaving(true)
         setNotice(null)
         try {
-          // Only the revision captured when editing started. After a conflict the
-          // draft is never re-based onto newer rules; saving stays locked until
-          // the draft is discarded and re-edited, so another window's changes
-          // cannot be silently overwritten.
-          await store.saveRules(draft, editRevision)
+          // A conflicting draft stays intact and can only be discarded, never rebased silently.
+          await store.saveRules(reset ? [] : draft, draft === null ? state.revision : editRevision)
           setDraft(null)
           setEditRevision(null)
           setConfirmReset(false)
-          setNotice({ kind: 'ok', key: 'settings.saved' })
+          setNotice({ kind: 'ok', key: reset ? 'settings.restored' : 'settings.saved' })
         } catch (error) {
-          if (error && error.code === 'settings-conflict') setConflicted(true)
-          else setNotice({ kind: 'error', key: 'settings.saveFailed' })
-        } finally {
-          setSaving(false)
-        }
-      }
-
-      const restoreDefaults = async () => {
-        if (!state || !writable || saving || conflicted) return
-        setConfirmReset(false)
-        const backup = { draft, editRevision }
-        setSaving(true)
-        setNotice(null)
-        try {
-          await store.saveRules([], editRevision ?? state.revision) // clears everything, hidden rules included
-          setDraft(null)
-          setEditRevision(null)
-          setNotice({ kind: 'ok', key: 'settings.restored' })
-        } catch (error) {
-          setDraft(backup.draft)
-          setEditRevision(backup.editRevision)
-          if (error && error.code === 'settings-conflict') setConflicted(true)
-          else setNotice({ kind: 'error', key: 'settings.restoreFailed' })
+          if (error?.code === SETTINGS_CONFLICT) setConflicted(true)
+          else setNotice({ kind: 'error', key: reset ? 'settings.restoreFailed' : 'settings.saveFailed' })
         } finally {
           setSaving(false)
         }
@@ -564,14 +537,6 @@ window.__ModuleLoader__.load({
         setAddError(null)
         setModelInput('')
         setHandAdded(prev => ({ ...prev, [activeId]: [...(prev[activeId] ?? []), id] }))
-      }
-
-      if (!state) {
-        return h('section', { 'data-responses-fast-settings': '', 'aria-busy': true },
-          h('style', null, speedSettingsCss),
-          h('p', { className: 'callout', role: 'status' }, everLoaded ? t('settings.unloaded') : t('settings.loading')),
-          h('div', { className: 'bar' },
-            h('button', { type: 'button', onClick: () => { void store.refresh() } }, t('settings.retry'))))
       }
 
       const officialVia = ({ live: 'settings.officialLive', cache: 'settings.officialCache',
@@ -601,7 +566,7 @@ window.__ModuleLoader__.load({
               providers.length > 1
                 ? h(React.Fragment, null,
                   h('label', { htmlFor: selectId }, t('settings.providerLabel')),
-                  h('select', { id: selectId, value: activeId ?? '', disabled: busy,
+                  h('select', { id: selectId, value: activeId ?? '', disabled: saving,
                     onChange: event => { setProviderId(event.target.value); setAddError(null) } },
                     providers.map(([id, entry]) => h('option', { key: id, value: id }, entry?.name || id))))
                 : h('p', null, h('strong', null, profile?.name || activeId)),
@@ -649,9 +614,9 @@ window.__ModuleLoader__.load({
               ? h('div', { className: 'bar' },
                 h('p', { className: 'confirm' },
                   h('strong', null, t('settings.restoreConfirmTitle')), ' ', t('settings.restoreConfirmBody')),
-                h('button', { type: 'button', className: 'primary', onClick: restoreDefaults,
+                h('button', { type: 'button', className: 'primary', onClick: () => { void submitRules(true) },
                   disabled: locked }, t('settings.restoreGo')),
-                h('button', { type: 'button', onClick: () => setConfirmReset(false), disabled: busy },
+                h('button', { type: 'button', onClick: () => setConfirmReset(false), disabled: saving },
                   t('settings.cancel')))
               : h('div', { className: 'bar' },
                 notice && h('p', { role: notice.kind === 'ok' ? 'status' : 'alert',
@@ -659,7 +624,7 @@ window.__ModuleLoader__.load({
                 draft !== null && h('span', { className: 'unsaved' }, t('settings.unsaved')),
                 h('button', { type: 'button', onClick: () => setConfirmReset(true),
                   disabled: locked }, t('settings.restore')),
-                h('button', { type: 'button', className: 'primary', onClick: () => { void save() },
+                h('button', { type: 'button', className: 'primary', onClick: () => { void submitRules() },
                   disabled: locked || draft === null },
                   saving ? t('settings.saving') : t('settings.save'))))
     }
@@ -681,9 +646,9 @@ window.__ModuleLoader__.load({
         if (saved === next) return true
         if (saved !== active) throw new Error('Selection changed')
         const choices = nextChoices(state.choices, newest, sessionId, next)
-        const result = await mutate(NS, [{ op: 'set', path: ['choices'], value: choices }], state.revision)
+        const result = await mutate([{ op: 'set', path: ['choices'], value: choices }], state.revision)
         if (result.ok) return true
-        if (attempt || !revisionConflict(result.error?.code)) throw new Error('Save failed')
+        if (attempt || result.error.code !== SETTINGS_CONFLICT) throw new Error('Save failed')
         rejectedRevision = state.revision
       }
     }
@@ -867,25 +832,21 @@ window.__ModuleLoader__.load({
           if (settings?.providerNamespaces.has(ns)) { requestRefresh(true); void refreshModels() }
           return
         }
-        if (Number.isSafeInteger(revision)) notifiedRevision = Math.max(notifiedRevision, revision)
+        notifiedRevision = Math.max(notifiedRevision, revision)
         // Local saves already return the canonical namespace; skip the echo.
-        if (!writes && (!Number.isSafeInteger(revision) || revision > (settings?.revision ?? -1))) requestRefresh(!Number.isSafeInteger(revision))
+        if (!writes && revision > (settings?.revision ?? -1)) requestRefresh()
       }
-      const mutate = async (ns, operations, revision) => {
+      const mutate = async (operations, revision) => {
         if (!live) throw new Error('Settings unavailable')
         const epoch = connection
         ++writes
         try {
-          const result = await remote.settings.mutate(ns, operations, revision)
+          const result = await remote.settings.mutate(NS, operations, revision)
           if (!live || epoch !== connection) throw new Error('Connection changed')
-          const view = result.ok && result.value
-          if (view?.ns === NS && Number.isSafeInteger(view.revision)) {
-            if (settings && view.revision >= settings.revision) {
-              settings = { ...settings, revision: view.revision, rules: view.value?.routes ?? [], choices: view.value?.choices ?? [] }
-              publish()
-            }
-          } else if (result.ok) {
-            if (!await refresh()) throw new Error('Missing settings receipt')
+          if (result.ok && settings && result.value.revision >= settings.revision) {
+            const { revision, value } = result.value
+            settings = { ...settings, revision, rules: value?.routes ?? [], choices: value?.choices ?? [] }
+            publish()
           }
           return result
         } catch (error) {
@@ -955,12 +916,11 @@ window.__ModuleLoader__.load({
         },
         async saveRules(rules, expectedRevision) {
           if (!Number.isSafeInteger(expectedRevision)) throw new Error('Missing settings revision')
-          const result = await mutate(NS, [{ op: 'set', path: ['routes'], value: rules }], expectedRevision)
+          const result = await mutate([{ op: 'set', path: ['routes'], value: rules }], expectedRevision)
           if (!result.ok) {
-            if (revisionConflict(result.error?.code)) void refresh()
-            throw Object.assign(new Error('Could not save routes'), {
-              code: revisionConflict(result.error?.code) ? 'settings-conflict' : 'settings-rejected',
-            })
+            const { code } = result.error
+            if (code === SETTINGS_CONFLICT) void refresh()
+            throw Object.assign(new Error('Could not save routes'), { code })
           }
         },
         dispose() { live = false; speed.reset(); aborted.abort(); clearTimeout(timer); subscribers.clear(); snapshot = null },

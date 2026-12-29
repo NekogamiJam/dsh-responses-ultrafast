@@ -22,7 +22,7 @@
 
 在 DSH 插件管理器中输入 `dsh-responses-ultrafast` 安装，或运行 `dsh plugin add dsh-responses-ultrafast`。刚发布的版本可用 `dsh-responses-ultrafast@<版本号>` 指定，也可使用 [GitHub Release](https://github.com/NekogamiJam/dsh-responses-ultrafast/releases) 的 `.tgz` 安装包。
 
-支持 DSH `0.3.x` 和 `0.4.x`（含预发布版），适用于通过 pi-ai 使用 OpenAI Responses 接口和 HTTP/SSE 传输的渠道。
+DSH 版本要求为 `>=0.3.0-0 <0.5.0-0`，包含 0.3 和 0.4 系列的预发布版。发布流程对 npm 上所有符合此范围的 DSH 版本运行兼容测试。插件适用于通过 pi-ai 使用 OpenAI Responses 接口和 HTTP/SSE 传输的渠道。
 
 ## 官方目录与渠道覆盖
 
