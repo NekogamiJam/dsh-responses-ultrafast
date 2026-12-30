@@ -152,3 +152,13 @@ test('inline bolt has no layout height, keeps its hit area, and uses the local t
   assert.match(css, /\.dsh-claude-effort-head > \[data-responses-fast-placement="inline"\]\s*\{[^}]*color:var\(--dsw-alias-label-secondary, inherit\);/)
   assert.match(bundle, /fill: mode === 'standard' \? 'none' : 'currentColor', stroke: 'currentColor'/)
 })
+
+test('narrow settings use the panel width and keep model card tracks content-sized', () => {
+  const settingsCss = bundle.match(/const speedSettingsCss = `([\s\S]*?)`/)?.[1]
+  assert.ok(settingsCss)
+  assert.match(settingsCss, /\[data-responses-fast-settings\]\s*\{[^}]*container:responses-fast-settings \/ inline-size;/)
+  assert.match(settingsCss, /\.row\s*\{\s*display:flex; flex-wrap:wrap;/)
+  assert.match(settingsCss, /@container responses-fast-settings \(max-width: 520px\)\s*\{\s*\[data-responses-fast-settings\] \.row\s*\{\s*display:grid; grid-template-columns:minmax\(0, 1fr\);\s*\}/)
+  assert.match(settingsCss, /\.row > select\s*\{\s*box-sizing:border-box; width:100%; min-width:0;/)
+  assert.match(settingsCss, /\.chip\s*\{\s*white-space:normal; overflow-wrap:anywhere;/)
+})

@@ -363,7 +363,7 @@ window.__ModuleLoader__.load({
     // factory scope.
     const speedSettingsCss = `
       [data-responses-fast-settings] { display:flex; flex-direction:column; gap:10px; min-width:0;
-        font:inherit; color:inherit; }
+        container:responses-fast-settings / inline-size; font:inherit; color:inherit; }
       [data-responses-fast-settings] p { margin:0; }
       [data-responses-fast-settings] .vh { position:absolute; width:1px; height:1px; margin:-1px; padding:0;
         overflow:hidden; clip:rect(0 0 0 0); white-space:nowrap; border:0; }
@@ -418,9 +418,10 @@ window.__ModuleLoader__.load({
       [data-responses-fast-settings] button:disabled { opacity:.5; cursor:default; }
       [data-responses-fast-settings] button.primary { font-weight:600;
         background:color-mix(in srgb, currentColor 12%, transparent); }
-      @media (max-width: 520px) {
-        [data-responses-fast-settings] .row { flex-direction:column; align-items:stretch; }
-        [data-responses-fast-settings] .row select { width:100%; min-width:0; }
+      @container responses-fast-settings (max-width: 520px) {
+        [data-responses-fast-settings] .row { display:grid; grid-template-columns:minmax(0, 1fr); }
+        [data-responses-fast-settings] .row > select { box-sizing:border-box; width:100%; min-width:0; }
+        [data-responses-fast-settings] .chip { white-space:normal; overflow-wrap:anywhere; }
         [data-responses-fast-settings] .bar { justify-content:flex-start; }
         [data-responses-fast-settings] .bar button { flex:1 1 auto; }
       }
