@@ -16,6 +16,8 @@
   },
   "settings": {
     "sectionLabel": "模型速度档位",
+    "delegateSpeed": "允许父代理指定子代理速度",
+    "delegateSpeedHint": "保存后，已获准选择模型的 subagent 调用可指定速度。Fast 和 UltraFast 可能增加费用。",
     "intro": "覆盖规则按渠道、完整模型 ID 和 Responses 地址匹配。跟随官方目录时，闪电只在目录列出提速档的模型上显示。第三方渠道的支持情况和费用以渠道为准。",
     "loading": "正在加载设置…",
     "unloaded": "暂时无法读取设置。",

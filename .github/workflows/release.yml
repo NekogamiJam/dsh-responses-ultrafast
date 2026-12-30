@@ -79,6 +79,7 @@ jobs:
           node test/catalog-host.mjs
           node test/speed-host.mjs
           node test/host.mjs
+          node test/delegate-runtime.mjs
 
   pack:
     needs: test

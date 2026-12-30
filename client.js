@@ -177,6 +177,8 @@ window.__ModuleLoader__.load({
         "menu.locked": "Try again after the message is submitted or the model change finishes.",
         "menu.failed": "Could not save the speed. Try again.",
         "settings.sectionLabel": "Model speed tiers",
+        "settings.delegateSpeed": "Allow parent agents to set subagent speed",
+        "settings.delegateSpeedHint": "After saving, subagent calls authorized to select a model can also specify a speed. Fast and UltraFast may cost more.",
         "settings.intro": "Overrides match the provider, full model ID, and Responses URL. When following the official catalog, the bolt appears only for models with a listed faster tier. Check your provider for support and pricing.",
         "settings.loading": "Loading settings…",
         "settings.unloaded": "Settings could not be read right now.",
@@ -234,6 +236,8 @@ window.__ModuleLoader__.load({
         "menu.locked": "请在消息提交或模型切换完成后重试。",
         "menu.failed": "未能保存档位，请重试。",
         "settings.sectionLabel": "模型速度档位",
+        "settings.delegateSpeed": "允许父代理指定子代理速度",
+        "settings.delegateSpeedHint": "保存后，已获准选择模型的 subagent 调用可指定速度。Fast 和 UltraFast 可能增加费用。",
         "settings.intro": "覆盖规则按渠道、完整模型 ID 和 Responses 地址匹配。跟随官方目录时，闪电只在目录列出提速档的模型上显示。第三方渠道的支持情况和费用以渠道为准。",
         "settings.loading": "正在加载设置…",
         "settings.unloaded": "暂时无法读取设置。",
@@ -368,6 +372,13 @@ window.__ModuleLoader__.load({
       [data-responses-fast-settings] .vh { position:absolute; width:1px; height:1px; margin:-1px; padding:0;
         overflow:hidden; clip:rect(0 0 0 0); white-space:nowrap; border:0; }
       [data-responses-fast-settings] .intro { font-size:12.5px; line-height:1.5; opacity:.75; }
+      [data-responses-fast-settings] .delegation { display:grid; gap:4px; padding-block-end:10px;
+        border-block-end:1px solid var(--dsw-alias-border-default, color-mix(in srgb, currentColor 18%, transparent)); }
+      [data-responses-fast-settings] .delegateSwitch { display:flex; align-items:center; justify-content:space-between;
+        gap:12px; min-block-size:40px; cursor:pointer; }
+      [data-responses-fast-settings] .delegateSwitch input { flex:none; inline-size:20px; block-size:20px; margin:0;
+        accent-color:var(--dsw-alias-focus-ring, currentColor); }
+      [data-responses-fast-settings] .delegateSwitch:has(input:disabled) { cursor:default; }
       [data-responses-fast-settings] .callout { font-size:12.5px; line-height:1.5; padding:8px 10px;
         border-radius:var(--dsw-radius-md, 6px);
         background:var(--dsw-alias-interactive-bg-hover, color-mix(in srgb, currentColor 8%, transparent)); }
@@ -447,6 +458,7 @@ window.__ModuleLoader__.load({
     function SpeedSettings({ store, t }) {
       const state = store.use()
       const [draft, setDraft] = React.useState(null) // null = pristine, otherwise the edited rules
+      const [delegateDraft, setDelegateDraft] = React.useState(null)
       const [editRevision, setEditRevision] = React.useState(null)
       const [conflicted, setConflicted] = React.useState(false)
       const [saving, setSaving] = React.useState(false)
@@ -461,6 +473,7 @@ window.__ModuleLoader__.load({
       React.useEffect(() => { if (state) setEverLoaded(true) }, [state])
       const selectId = React.useId()
       const addId = React.useId()
+      const delegateHintId = React.useId()
 
       if (!state) {
         return h('section', { 'data-responses-fast-settings': '', 'aria-busy': true },
@@ -476,6 +489,7 @@ window.__ModuleLoader__.load({
       const profile = profiles.get(activeId)
       const baseURL = profile?.baseURL
       const currentRules = draft ?? rules
+      const dirty = draft !== null || delegateDraft !== null
       const locked = saving || !writable || conflicted
       const ruleFor = model => currentRules.find(rule => matchesRule(rule, { provider: activeId, model, baseURL }))
 
@@ -509,15 +523,17 @@ window.__ModuleLoader__.load({
         setDraft(prev => editRule(prev ?? rules, { provider: activeId, model, baseURL }, next))
       }
 
-      async function submitRules(reset = false) {
-        if (locked || (!reset && draft === null)) return
+      async function submitSettings(reset = false) {
+        if (locked || (!reset && !dirty)) return
         if (reset) setConfirmReset(false)
         setSaving(true)
         setNotice(null)
         try {
           // A conflicting draft stays intact and can only be discarded, never rebased silently.
-          await store.saveRules(reset ? [] : draft, draft === null ? state.revision : editRevision)
+          await store.saveSettings({ rules: reset ? [] : draft, delegateSpeed: reset ? null : delegateDraft },
+            dirty ? editRevision : state.revision)
           setDraft(null)
+          setDelegateDraft(null)
           setEditRevision(null)
           setConfirmReset(false)
           setNotice({ kind: 'ok', key: reset ? 'settings.restored' : 'settings.saved' })
@@ -534,6 +550,7 @@ window.__ModuleLoader__.load({
         setConfirmReset(false)
         setNotice(null)
         setDraft(null)
+        setDelegateDraft(null)
         setEditRevision(null)
         void store.refresh()
       }
@@ -568,6 +585,17 @@ window.__ModuleLoader__.load({
         conflicted && h('div', { className: 'callout warn conflict', role: 'alert' },
           h('p', null, t('settings.conflict')),
           h('button', { type: 'button', onClick: discardDraft }, t('settings.discardDraft'))),
+        h('div', { className: 'delegation' },
+          h('label', { className: 'delegateSwitch' },
+            h('strong', null, t('settings.delegateSpeed')),
+            h('input', { type: 'checkbox', role: 'switch', checked: delegateDraft ?? state.delegateSpeed,
+              disabled: locked, 'aria-describedby': delegateHintId, onChange: event => {
+                const checked = event.target.checked
+                setNotice(null)
+                setEditRevision(prev => prev ?? state.revision)
+                setDelegateDraft(checked)
+              } })),
+          h('p', { className: 'intro', id: delegateHintId }, t('settings.delegateSpeedHint'))),
         officialInfo.failed && h('p', { className: 'callout warn' }, t('settings.officialFailed')),
         providers.length === 0
           ? h('p', { className: 'callout' }, t('settings.empty'))
@@ -624,18 +652,18 @@ window.__ModuleLoader__.load({
               ? h('div', { className: 'bar' },
                 h('p', { className: 'confirm' },
                   h('strong', null, t('settings.restoreConfirmTitle')), ' ', t('settings.restoreConfirmBody')),
-                h('button', { type: 'button', className: 'primary', onClick: () => { void submitRules(true) },
+                 h('button', { type: 'button', className: 'primary', onClick: () => { void submitSettings(true) },
                   disabled: locked }, t('settings.restoreGo')),
                 h('button', { type: 'button', onClick: () => setConfirmReset(false), disabled: saving },
                   t('settings.cancel')))
               : h('div', { className: 'bar' },
                 notice && h('p', { role: notice.kind === 'ok' ? 'status' : 'alert',
                   className: `notice ${notice.kind}` }, t(notice.key, notice.params)),
-                draft !== null && h('span', { className: 'unsaved' }, t('settings.unsaved')),
+                 dirty && h('span', { className: 'unsaved' }, t('settings.unsaved')),
                 h('button', { type: 'button', onClick: () => setConfirmReset(true),
                   disabled: locked }, t('settings.restore')),
-                h('button', { type: 'button', className: 'primary', onClick: () => { void submitRules() },
-                  disabled: locked || draft === null },
+                 h('button', { type: 'button', className: 'primary', onClick: () => { void submitSettings() },
+                   disabled: locked || !dirty },
                   saving ? t('settings.saving') : t('settings.save'))))
     }
 
@@ -770,6 +798,7 @@ window.__ModuleLoader__.load({
         if (details) profiles.set(row.provider, details)
       }
       return { profiles, rules: own.value?.routes ?? [], choices: own.value?.choices ?? [],
+        delegateSpeed: own.value?.delegateSpeed === true,
         providerNamespaces: new Set(directory.value.map(row => row.settingsNs)),
         revision: own.revision, writable: settings.value.writable }
     }
@@ -813,7 +842,8 @@ window.__ModuleLoader__.load({
           if (!live || epoch !== connection) return null
           // A read started before a write may arrive after its newer receipt.
           settings = settings && next.revision < settings.revision ? { ...next,
-            revision: settings.revision, rules: settings.rules, choices: settings.choices } : next
+            revision: settings.revision, rules: settings.rules, choices: settings.choices,
+            delegateSpeed: settings.delegateSpeed } : next
           publish()
           return settings
         }, () => null).finally(() => {
@@ -855,7 +885,8 @@ window.__ModuleLoader__.load({
           if (!live || epoch !== connection) throw new Error('Connection changed')
           if (result.ok && settings && result.value.revision >= settings.revision) {
             const { revision, value } = result.value
-            settings = { ...settings, revision, rules: value?.routes ?? [], choices: value?.choices ?? [] }
+            settings = { ...settings, revision, rules: value?.routes ?? [], choices: value?.choices ?? [],
+              delegateSpeed: value?.delegateSpeed === true }
             publish()
           }
           return result
@@ -924,13 +955,16 @@ window.__ModuleLoader__.load({
           void refreshOfficial()
           return () => { --openForms; if (!openForms) ++catalogTicket }
         },
-        async saveRules(rules, expectedRevision) {
+        async saveSettings({ rules, delegateSpeed }, expectedRevision) {
           if (!Number.isSafeInteger(expectedRevision)) throw new Error('Missing settings revision')
-          const result = await mutate([{ op: 'set', path: ['routes'], value: rules }], expectedRevision)
+          const operations = []
+          if (rules !== null) operations.push({ op: 'set', path: ['routes'], value: rules })
+          if (delegateSpeed !== null) operations.push({ op: 'set', path: ['delegateSpeed'], value: delegateSpeed })
+          const result = await mutate(operations, expectedRevision)
           if (!result.ok) {
             const { code } = result.error
             if (code === SETTINGS_CONFLICT) void refresh()
-            throw Object.assign(new Error('Could not save routes'), { code })
+            throw Object.assign(new Error('Could not save plugin settings'), { code })
           }
         },
         dispose() { live = false; speed.reset(); aborted.abort(); clearTimeout(timer); subscribers.clear(); snapshot = null },

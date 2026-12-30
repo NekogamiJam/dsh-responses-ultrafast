@@ -16,6 +16,8 @@
   },
   "settings": {
     "sectionLabel": "Model speed tiers",
+    "delegateSpeed": "Allow parent agents to set subagent speed",
+    "delegateSpeedHint": "After saving, subagent calls authorized to select a model can also specify a speed. Fast and UltraFast may cost more.",
     "intro": "Overrides match the provider, full model ID, and Responses URL. When following the official catalog, the bolt appears only for models with a listed faster tier. Check your provider for support and pricing.",
     "loading": "Loading settings…",
     "unloaded": "Settings could not be read right now.",

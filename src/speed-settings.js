@@ -9,6 +9,13 @@ const speedSettingsCss = `
   [data-responses-fast-settings] .vh { position:absolute; width:1px; height:1px; margin:-1px; padding:0;
     overflow:hidden; clip:rect(0 0 0 0); white-space:nowrap; border:0; }
   [data-responses-fast-settings] .intro { font-size:12.5px; line-height:1.5; opacity:.75; }
+  [data-responses-fast-settings] .delegation { display:grid; gap:4px; padding-block-end:10px;
+    border-block-end:1px solid var(--dsw-alias-border-default, color-mix(in srgb, currentColor 18%, transparent)); }
+  [data-responses-fast-settings] .delegateSwitch { display:flex; align-items:center; justify-content:space-between;
+    gap:12px; min-block-size:40px; cursor:pointer; }
+  [data-responses-fast-settings] .delegateSwitch input { flex:none; inline-size:20px; block-size:20px; margin:0;
+    accent-color:var(--dsw-alias-focus-ring, currentColor); }
+  [data-responses-fast-settings] .delegateSwitch:has(input:disabled) { cursor:default; }
   [data-responses-fast-settings] .callout { font-size:12.5px; line-height:1.5; padding:8px 10px;
     border-radius:var(--dsw-radius-md, 6px);
     background:var(--dsw-alias-interactive-bg-hover, color-mix(in srgb, currentColor 8%, transparent)); }
@@ -88,6 +95,7 @@ function speedFormatWhen(value) {
 function SpeedSettings({ store, t }) {
   const state = store.use()
   const [draft, setDraft] = React.useState(null) // null = pristine, otherwise the edited rules
+  const [delegateDraft, setDelegateDraft] = React.useState(null)
   const [editRevision, setEditRevision] = React.useState(null)
   const [conflicted, setConflicted] = React.useState(false)
   const [saving, setSaving] = React.useState(false)
@@ -102,6 +110,7 @@ function SpeedSettings({ store, t }) {
   React.useEffect(() => { if (state) setEverLoaded(true) }, [state])
   const selectId = React.useId()
   const addId = React.useId()
+  const delegateHintId = React.useId()
 
   if (!state) {
     return h('section', { 'data-responses-fast-settings': '', 'aria-busy': true },
@@ -117,6 +126,7 @@ function SpeedSettings({ store, t }) {
   const profile = profiles.get(activeId)
   const baseURL = profile?.baseURL
   const currentRules = draft ?? rules
+  const dirty = draft !== null || delegateDraft !== null
   const locked = saving || !writable || conflicted
   const ruleFor = model => currentRules.find(rule => matchesRule(rule, { provider: activeId, model, baseURL }))
 
@@ -150,15 +160,17 @@ function SpeedSettings({ store, t }) {
     setDraft(prev => editRule(prev ?? rules, { provider: activeId, model, baseURL }, next))
   }
 
-  async function submitRules(reset = false) {
-    if (locked || (!reset && draft === null)) return
+  async function submitSettings(reset = false) {
+    if (locked || (!reset && !dirty)) return
     if (reset) setConfirmReset(false)
     setSaving(true)
     setNotice(null)
     try {
       // A conflicting draft stays intact and can only be discarded, never rebased silently.
-      await store.saveRules(reset ? [] : draft, draft === null ? state.revision : editRevision)
+      await store.saveSettings({ rules: reset ? [] : draft, delegateSpeed: reset ? null : delegateDraft },
+        dirty ? editRevision : state.revision)
       setDraft(null)
+      setDelegateDraft(null)
       setEditRevision(null)
       setConfirmReset(false)
       setNotice({ kind: 'ok', key: reset ? 'settings.restored' : 'settings.saved' })
@@ -175,6 +187,7 @@ function SpeedSettings({ store, t }) {
     setConfirmReset(false)
     setNotice(null)
     setDraft(null)
+    setDelegateDraft(null)
     setEditRevision(null)
     void store.refresh()
   }
@@ -209,6 +222,17 @@ function SpeedSettings({ store, t }) {
     conflicted && h('div', { className: 'callout warn conflict', role: 'alert' },
       h('p', null, t('settings.conflict')),
       h('button', { type: 'button', onClick: discardDraft }, t('settings.discardDraft'))),
+    h('div', { className: 'delegation' },
+      h('label', { className: 'delegateSwitch' },
+        h('strong', null, t('settings.delegateSpeed')),
+        h('input', { type: 'checkbox', role: 'switch', checked: delegateDraft ?? state.delegateSpeed,
+          disabled: locked, 'aria-describedby': delegateHintId, onChange: event => {
+            const checked = event.target.checked
+            setNotice(null)
+            setEditRevision(prev => prev ?? state.revision)
+            setDelegateDraft(checked)
+          } })),
+      h('p', { className: 'intro', id: delegateHintId }, t('settings.delegateSpeedHint'))),
     officialInfo.failed && h('p', { className: 'callout warn' }, t('settings.officialFailed')),
     providers.length === 0
       ? h('p', { className: 'callout' }, t('settings.empty'))
@@ -265,17 +289,17 @@ function SpeedSettings({ store, t }) {
           ? h('div', { className: 'bar' },
             h('p', { className: 'confirm' },
               h('strong', null, t('settings.restoreConfirmTitle')), ' ', t('settings.restoreConfirmBody')),
-            h('button', { type: 'button', className: 'primary', onClick: () => { void submitRules(true) },
+             h('button', { type: 'button', className: 'primary', onClick: () => { void submitSettings(true) },
               disabled: locked }, t('settings.restoreGo')),
             h('button', { type: 'button', onClick: () => setConfirmReset(false), disabled: saving },
               t('settings.cancel')))
           : h('div', { className: 'bar' },
             notice && h('p', { role: notice.kind === 'ok' ? 'status' : 'alert',
               className: `notice ${notice.kind}` }, t(notice.key, notice.params)),
-            draft !== null && h('span', { className: 'unsaved' }, t('settings.unsaved')),
+             dirty && h('span', { className: 'unsaved' }, t('settings.unsaved')),
             h('button', { type: 'button', onClick: () => setConfirmReset(true),
               disabled: locked }, t('settings.restore')),
-            h('button', { type: 'button', className: 'primary', onClick: () => { void submitRules() },
-              disabled: locked || draft === null },
+             h('button', { type: 'button', className: 'primary', onClick: () => { void submitSettings() },
+               disabled: locked || !dirty },
               saving ? t('settings.saving') : t('settings.save'))))
 }

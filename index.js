@@ -7,6 +7,7 @@ import { createOfficialCatalog } from './official-catalog.js'
 import { createSelectionProjection } from './selection.js'
 import { registerSpeedCommands, speedCommand } from './speed-host.js'
 import { installTransport } from './transport.js'
+import { installDelegateSpeed } from './delegate-speed.js'
 
 // Use the host’s Schemastery instance so Config and volatile refs are native
 // to its Cordis runtime. Linked bundles are often outside the CLI node_modules.
@@ -41,6 +42,7 @@ export const inject = ['settings', 'llm', 'agents', 'sessionProjections']
 
 const target = () => ({ provider: z.string().required(), model: z.string().required(), baseURL: z.string().required() })
 export const Config = z.object({
+  delegateSpeed: z.boolean().default(false).volatile(),
   routes: z.array(z.object({ ...target(), fast: z.string(), ultrafast: z.string(), disabled: z.boolean() })).default([]).volatile(),
   choices: z.array(z.object({ ...target(), sessionId: z.string().required(), mode: z.union(['fast', 'ultrafast']).required(),
     tier: z.string().required(), epoch: z.number() })).default([]).volatile(),
@@ -66,17 +68,31 @@ export async function apply(ctx, config) {
       return async () => { catalog = () => bundledCatalog; dispose(); await official.dispose() }
     }, 'Serve the public official speed catalog')
   })
+  const routeFor = (selected, views = ctx.settings.describe({ redactSecrets: true })) =>
+    resolveRoute(selected, ctx.llm.listConfigurableProviders(), views, config.routes.get(), catalog())
   const selectionFor = (agent, selected = agent?.model.current()) => {
     if (!agent || agent.session.header.origin === 'subagent' || !selected) return {}
     const views = ctx.settings.describe({ redactSecrets: true })
-    const route = resolveRoute(selected, ctx.llm.listConfigurableProviders(), views, config.routes.get(), catalog())
+    const route = routeFor(selected, views)
     return { route: speedRoute(route, modelSelection.stateOf(agent.session)),
       revision: views.find(row => row.ns === NS)?.revision, choices: config.choices.get() }
   }
   ctx.inject(['commands'], scope => {
     registerSpeedCommands(scope, speedCommand(ctx.settings, agent => ctx.agents.get(agent.id) === agent ? selectionFor(agent) : {}))
   })
+  let delegates
+  ctx.inject(['tools', 'subagents'], scope => {
+    const speed = installDelegateSpeed(scope, {
+      enabled: () => config.delegateSpeed.get(),
+      resolve: routeFor,
+      selection: agent => modelSelection.stateOf(agent.session),
+    })
+    delegates = speed
+    scope.effect(() => () => { if (delegates === speed) delegates = undefined })
+  })
   installTransport(ctx, options => {
+    const delegate = delegates?.select(options)
+    if (delegate) return delegate
     const choices = config.choices.get()
     if (!choices.some(row => row.sessionId === options.sessionId && sameModel(row, options))) return
     const agent = ctx.agents.get(options.sessionId)

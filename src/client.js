@@ -65,6 +65,7 @@ window.__ModuleLoader__.load({
         if (details) profiles.set(row.provider, details)
       }
       return { profiles, rules: own.value?.routes ?? [], choices: own.value?.choices ?? [],
+        delegateSpeed: own.value?.delegateSpeed === true,
         providerNamespaces: new Set(directory.value.map(row => row.settingsNs)),
         revision: own.revision, writable: settings.value.writable }
     }
@@ -108,7 +109,8 @@ window.__ModuleLoader__.load({
           if (!live || epoch !== connection) return null
           // A read started before a write may arrive after its newer receipt.
           settings = settings && next.revision < settings.revision ? { ...next,
-            revision: settings.revision, rules: settings.rules, choices: settings.choices } : next
+            revision: settings.revision, rules: settings.rules, choices: settings.choices,
+            delegateSpeed: settings.delegateSpeed } : next
           publish()
           return settings
         }, () => null).finally(() => {
@@ -150,7 +152,8 @@ window.__ModuleLoader__.load({
           if (!live || epoch !== connection) throw new Error('Connection changed')
           if (result.ok && settings && result.value.revision >= settings.revision) {
             const { revision, value } = result.value
-            settings = { ...settings, revision, rules: value?.routes ?? [], choices: value?.choices ?? [] }
+            settings = { ...settings, revision, rules: value?.routes ?? [], choices: value?.choices ?? [],
+              delegateSpeed: value?.delegateSpeed === true }
             publish()
           }
           return result
@@ -219,13 +222,16 @@ window.__ModuleLoader__.load({
           void refreshOfficial()
           return () => { --openForms; if (!openForms) ++catalogTicket }
         },
-        async saveRules(rules, expectedRevision) {
+        async saveSettings({ rules, delegateSpeed }, expectedRevision) {
           if (!Number.isSafeInteger(expectedRevision)) throw new Error('Missing settings revision')
-          const result = await mutate([{ op: 'set', path: ['routes'], value: rules }], expectedRevision)
+          const operations = []
+          if (rules !== null) operations.push({ op: 'set', path: ['routes'], value: rules })
+          if (delegateSpeed !== null) operations.push({ op: 'set', path: ['delegateSpeed'], value: delegateSpeed })
+          const result = await mutate(operations, expectedRevision)
           if (!result.ok) {
             const { code } = result.error
             if (code === SETTINGS_CONFLICT) void refresh()
-            throw Object.assign(new Error('Could not save routes'), { code })
+            throw Object.assign(new Error('Could not save plugin settings'), { code })
           }
         },
         dispose() { live = false; speed.reset(); aborted.abort(); clearTimeout(timer); subscribers.clear(); snapshot = null },

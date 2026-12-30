@@ -1,6 +1,6 @@
 {
   "name": "dsh-responses-ultrafast",
-  "version": "0.2.9",
+  "version": "0.3.0",
   "license": "MIT",
   "repository": { "type": "git", "url": "git+https://github.com/NekogamiJam/dsh-responses-ultrafast.git" },
   "bugs": "https://github.com/NekogamiJam/dsh-responses-ultrafast/issues",
@@ -26,10 +26,10 @@
       "external": ["@deepseek-ai/cordis"]
     }
   },
-  "files": ["index.js", "policy.js", "selection.js", "speed-host.js", "official-catalog.js", "official-snapshot.js", "transport.js", "client.js", "cordis.patch.yml", "locale", "icon.svg", "README.md"],
+  "files": ["index.js", "policy.js", "selection.js", "speed-host.js", "delegate-speed.js", "official-catalog.js", "official-snapshot.js", "transport.js", "client.js", "cordis.patch.yml", "locale", "icon.svg", "README.md"],
   "scripts": {
     "build": "node scripts/build-client.mjs",
-    "check": "node scripts/build-client.mjs --check && node --check client.js && node --check index.js && node --check selection.js && node --check speed-host.js && node --check transport.js",
+    "check": "node scripts/build-client.mjs --check && node --check client.js && node --check index.js && node --check selection.js && node --check speed-host.js && node --check delegate-speed.js && node --check transport.js",
     "test": "node --test test/*.test.js"
   }
 }

@@ -162,3 +162,44 @@ test('narrow settings use the panel width and keep model card tracks content-siz
   assert.match(settingsCss, /\.row > select\s*\{\s*box-sizing:border-box; width:100%; min-width:0;/)
   assert.match(settingsCss, /\.chip\s*\{\s*white-space:normal; overflow-wrap:anywhere;/)
 })
+
+test('the plugin-page subagent switch saves with revision checks and is off for legacy settings', async () => {
+  let entry, store
+  let committed = { routes: [], choices: [] }, revision = 4
+  const writes = []
+  runInNewContext(bundle, { AbortController, clearTimeout, window: { __ModuleLoader__: { load(value) { entry = value } } } })
+  const plugin = entry.factory(name => name === 'react' ? {
+    createElement: (_component, props) => props, useSyncExternalStore: (_subscribe, get) => get(),
+  } : {})
+  plugin.apply({
+    remote: {
+      settings: {
+        async describe() { return { ok: true, value: { writable: true, namespaces: [{ ns: 'responses-fast', revision, value: committed }] } } },
+        async mutate(_ns, operations, expected) {
+          assert.equal(expected, revision)
+          writes.push(operations.map(({ path }) => path[0]).join(','))
+          for (const { path, value } of operations) committed = { ...committed, [path[0]]: value }
+          return { ok: true, value: { revision: ++revision, value: committed } }
+        },
+      },
+      llm: { async listConfigurableProviders() { return { ok: true, value: [] } } },
+    },
+    locale: { bind: () => () => '' }, effect() {},
+    slots: {
+      inject(_name, mount) { mount() },
+      register(spec, view) { if (spec.key === 'dsh-responses-ultrafast') store = view({ view: 'page' }).store },
+    },
+  })
+  try {
+    await store.refresh()
+    assert.equal(store.use().delegateSpeed, false)
+    await store.saveSettings({ rules: null, delegateSpeed: true }, 4)
+    assert.equal(store.use().delegateSpeed, true)
+    await store.saveSettings({ rules: [], delegateSpeed: null }, 5)
+    assert.equal(store.use().delegateSpeed, true, 'restoring official model rules leaves the switch untouched')
+    await store.saveSettings({ rules: [], delegateSpeed: false }, 6)
+    assert.equal(store.use().delegateSpeed, false)
+    assert.deepEqual(writes, ['delegateSpeed', 'routes', 'routes,delegateSpeed'])
+    assert.match(bundle, /role: 'switch', checked: delegateDraft \?\? state.delegateSpeed/)
+  } finally { store.dispose() }
+})
