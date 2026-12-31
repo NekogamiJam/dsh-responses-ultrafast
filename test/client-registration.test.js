@@ -153,6 +153,16 @@ test('inline bolt has no layout height, keeps its hit area, and uses the local t
   assert.match(bundle, /fill: mode === 'standard' \? 'none' : 'currentColor', stroke: 'currentColor'/)
 })
 
+test('continuable child model pickers use the same bolt and scope their inherited speed read', () => {
+  assert.doesNotMatch(bundle, /!child\s*&&\s*nativeHasModel/)
+  assert.match(bundle, /useChildDefault\(child \? sessionId : null, route, view\?\.connection, childOpenState, childRunning, view\?\.delegateSpeed\)/)
+  assert.match(bundle, /CHILD_DEFAULT_PATH\}\?sessionId=\$\{encodeURIComponent\(sessionId\)\}`,[\s\S]*?credentials: 'same-origin', cache: 'no-store', redirect: 'error'/)
+  assert.match(bundle, /route\?\.baseURL, route\?\.epoch, connection, openState, delegateSpeed\]\)/)
+  assert.match(bundle, /\}, \[request, running\]\)\s*return request && receipt\?\.request === request/)
+  assert.match(bundle, /keepStandard: child, fallbackChoice: \(\) => latest\.current\?\.fallbackChoice/)
+  assert.match(bundle, /eligible && state\.ready && surface && createPortal\(h\(SpeedControl,.+surface\.target\)/)
+})
+
 test('narrow settings use the panel width and keep model card tracks content-sized', () => {
   const settingsCss = bundle.match(/const speedSettingsCss = `([\s\S]*?)`/)?.[1]
   assert.ok(settingsCss)

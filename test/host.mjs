@@ -50,7 +50,7 @@ for (const [key, value] of Object.entries({
     },
   },
   llm: { listConfigurableProviders: () => [{ provider: 'mock', settingsNs: 'mock', settingsPath: [] }] },
-  agents: { get: id => id === commandAgent.id ? commandAgent : agent },
+  agents: { get: id => id === commandAgent.id ? commandAgent : { ...agent, id } },
   commands: { register: definition => registeredCommands.set(definition.name, definition) },
   sessionProjections: { register: async () => ({ stateOf: () => ({ ...selection, epoch: selectionEpoch }) }) },
 })) { ctx.provide(key); ctx.set(key, value) }

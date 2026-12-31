@@ -73,6 +73,35 @@ test('independent same choice is accepted; failed writes never cascade or bypass
   }, click), /Selection changed/)
 })
 
+test('child Standard overrides inherited UltraFast without changing the saved parent speed', async () => {
+  const child = 'forked-child', selected = { ...route, epoch: 18 }
+  const [fallback] = nextChoices([], selected, child, 'ultrafast')
+  const parent = nextChoices([], route, 'parent', 'ultrafast')
+  const writes = []
+  const result = await persistSpeed({
+    snapshot: () => state(7, parent), reload() { assert.fail('no reload') }, catalog: () => catalog,
+    async mutate([op], revision) { writes.push({ op, revision }); return ok() },
+  }, { ...click, sessionId: child, route: selected, active: 'ultrafast', next: 'standard',
+    keepStandard: true, fallbackChoice: () => fallback })
+  assert.equal(result, true)
+  assert.deepEqual(writes, [{ op: { op: 'set', path: ['choices'], value: [...parent,
+    { ...selection, baseURL, sessionId: child, epoch: 18, mode: 'standard', tier: '' },
+  ] }, revision: 7 }])
+})
+
+test('a revision retry cannot reinterpret a child cutover after its inherited default changed', async () => {
+  const child = 'forked-child', selected = { ...route, epoch: 18 }
+  let [fallback] = nextChoices([], selected, child, 'fast')
+  let writes = 0
+  await assert.rejects(persistSpeed({
+    snapshot: () => state(7), catalog: () => catalog,
+    async reload() { fallback = undefined; return state(8) },
+    async mutate() { ++writes; return conflict() },
+  }, { ...click, sessionId: child, route: selected, active: 'fast', next: 'ultrafast',
+    keepStandard: true, fallbackChoice: () => fallback }), /Selection changed/)
+  assert.equal(writes, 1)
+})
+
 function heldQueue({ initial = state(7), reload, onWrite } = {}) {
   let saved = initial
   const writes = []

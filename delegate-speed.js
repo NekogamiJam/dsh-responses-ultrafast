@@ -1,5 +1,5 @@
 import { AsyncLocalStorage } from 'node:async_hooks'
-import { MODES, NS, sameModel, sameTarget, speedRoute } from './policy.js'
+import { MODES, NS, sameModel, sameTarget, speedChoice, speedRoute } from './policy.js'
 
 const NAME = 'subagent'
 
@@ -179,17 +179,23 @@ export function installDelegateSpeed(ctx, { enabled, resolve, selection }) {
     }
   }, 'Own the scoped subagent speed registrations')
 
+  function baseline(agent, current) {
+    const choice = enabled() && choices.get(agent.id)
+    if (agent !== choice?.child) return
+    const { mode, tier } = choice.intent
+    if (current && sameTarget(choice.target, current) && current.epoch === choice.target.epoch && current.tiers[mode] === tier) {
+      return speedChoice(current, agent.id, mode)
+    }
+    choices.delete(agent.id)
+  }
+
   return {
+    baseline,
     select(options) {
-      const choice = enabled() && choices.get(options.sessionId)
-      if (!choice) return
-      if (ctx.agents.get(options.sessionId) !== choice.child || !sameModel(choice.child.model.current(), options)) return
-      const current = speedRoute(resolve(options), selection(choice.child))
-      const { mode, tier } = choice.intent
-      if (current && sameTarget(choice.target, current) && current.epoch === choice.target.epoch && current.tiers[mode] === tier) {
-        return { baseURL: current.baseURL, tier }
-      }
-      choices.delete(options.sessionId)
+      const agent = ctx.agents.get(options.sessionId)
+      if (!sameModel(agent?.model.current(), options)) return
+      const choice = baseline(agent, speedRoute(resolve(options), selection(agent)))
+      if (choice) return { baseURL: choice.baseURL, tier: choice.tier }
     },
   }
 }

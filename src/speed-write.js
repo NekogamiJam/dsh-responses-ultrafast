@@ -1,8 +1,9 @@
-import { SETTINGS_CONFLICT, currentMode, nextChoices, nextSpeedMode, routeFor, sameSpeedRoute } from '../policy.js'
+import { SETTINGS_CONFLICT, effectiveMode, nextChoices, nextSpeedMode, routeFor, sameSpeedRoute } from '../policy.js'
 
 // A queued click carries an explicit target, which can skip an unsent intermediate
 // tier. On a revision conflict, never reinterpret it against another selection.
-export async function persistSpeed({ snapshot, reload, catalog, mutate }, { sessionId, route, active, next, stillCurrent, superseded }) {
+export async function persistSpeed({ snapshot, reload, catalog, mutate },
+  { sessionId, route, active, next, keepStandard, fallbackChoice, stillCurrent, superseded }) {
   let state = snapshot(), rejectedRevision
   for (let attempt = 0; attempt < 2; attempt++) {
     if (superseded?.()) return false
@@ -13,10 +14,10 @@ export async function persistSpeed({ snapshot, reload, catalog, mutate }, { sess
     if (!Number.isSafeInteger(state?.revision) || !state.writable || !stillCurrent() || !sameSpeedRoute(route, newest)) {
       throw new Error('Selection changed')
     }
-    const saved = currentMode(state.choices, newest, sessionId)
+    const saved = effectiveMode(state.choices, newest, sessionId, fallbackChoice?.())
     if (saved === next) return true
     if (saved !== active) throw new Error('Selection changed')
-    const choices = nextChoices(state.choices, newest, sessionId, next)
+    const choices = nextChoices(state.choices, newest, sessionId, next, keepStandard)
     const result = await mutate([{ op: 'set', path: ['choices'], value: choices }], state.revision)
     if (result.ok) return true
     if (attempt || result.error.code !== SETTINGS_CONFLICT) throw new Error('Save failed')

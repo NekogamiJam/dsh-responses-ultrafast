@@ -80,6 +80,20 @@ window.__ModuleLoader__.load({
       return value
     }
 
+    async function readChildDefault(sessionId, signal) {
+      const response = await fetch(`${CHILD_DEFAULT_PATH}?sessionId=${encodeURIComponent(sessionId)}`,
+        { credentials: 'same-origin', cache: 'no-store', redirect: 'error', signal })
+      if (!response.ok || !/^application\/json\b/i.test(response.headers.get('content-type') ?? '')) throw new Error('Child speed unavailable')
+      const { choice } = await response.json()
+      if (choice === null) return null
+      if (choice?.sessionId !== sessionId || !Number.isSafeInteger(choice.epoch) || choice.epoch < 0 ||
+          !['fast', 'ultrafast'].includes(choice.mode) ||
+          ![choice.provider, choice.model, choice.baseURL, choice.tier].every(value => typeof value === 'string' && value)) {
+        throw new Error('Invalid child speed')
+      }
+      return choice
+    }
+
     function createStore(remote) {
       const subscribers = new Set()
       const aborted = new AbortController()
@@ -98,7 +112,7 @@ window.__ModuleLoader__.load({
             return [[provider, { ...profile, name: group?.name ?? profile.name, models }]]
           }))
         }
-        snapshot = settings && { ...settings, official, profiles: mergedProfiles, allProfiles: settings.profiles }
+        snapshot = settings && { ...settings, official, profiles: mergedProfiles, allProfiles: settings.profiles, connection }
         for (const fn of subscribers) fn()
       }
       const subscribe = fn => { subscribers.add(fn); return () => subscribers.delete(fn) }
@@ -214,7 +228,8 @@ window.__ModuleLoader__.load({
         refresh, refreshOfficial, refreshModels, onSetting, reset, speed, use: () => React.useSyncExternalStore(subscribe, get),
         clickSpeed(intent) {
           if (!live || !settings?.writable) return
-          return speed.click({ ...intent, active: currentMode(settings.choices, intent.route, intent.sessionId) })
+          return speed.click({ ...intent,
+            active: effectiveMode(settings.choices, intent.route, intent.sessionId, intent.fallbackChoice?.()) })
         },
         mountSettings() {
           ++openForms
@@ -238,6 +253,28 @@ window.__ModuleLoader__.load({
       }
     }
 
+    function useChildDefault(sessionId, route, connection, openState, running, delegateSpeed) {
+      const request = React.useMemo(() => sessionId && route ? { sessionId } : null,
+        [sessionId, route?.provider, route?.model, route?.baseURL, route?.epoch, connection, openState, delegateSpeed])
+      const [receipt, setReceipt] = React.useState(null)
+      // A run edge can change the baseline without replacing the composer.
+      // Preserve the last verified receipt for this route until it refreshes.
+      React.useEffect(() => {
+        if (!request) return
+        const abort = new AbortController()
+        let retry
+        const load = () => {
+          void readChildDefault(request.sessionId, AbortSignal.any([abort.signal, AbortSignal.timeout(5000)]))
+            .then(choice => { if (!abort.signal.aborted) setReceipt({ request, choice }) }, () => {
+              if (!abort.signal.aborted) retry = setTimeout(load, 3000)
+            })
+        }
+        load()
+        return () => { abort.abort(); clearTimeout(retry) }
+      }, [request, running])
+      return request && receipt?.request === request ? receipt : null
+    }
+
     function useMode({ store, directory, sessionId, useSession, useInput, useProjection }, anchor) {
       const source = directory?.store
       const subscribe = React.useCallback(listener => source?.subscribe(listener) ?? emptySubscribe(), [source])
@@ -245,31 +282,35 @@ window.__ModuleLoader__.load({
       const state = React.useSyncExternalStore(subscribe, get, get)
       const unavailable = useSession(speedSessionUnavailable)
       const child = useSession(session => session?.subagent != null)
+      const childOpenState = useSession(session => session?.subagent ? session.openState : null)
+      const childRunning = useSession(session => !!session?.subagent && session.running)
       const inputBusy = useInput(input => ['adjudicating', 'submitting', 'sending', 'inert'].includes(input?.phase))
       const view = store.use()
       const selection = useProjection(SELECTION)
       const current = state.current
       const nativeHasModel = state.groups?.some(group => group.id === current?.provider && group.models.some(model => model.id === current.model))
-      const route = !child && nativeHasModel && view?.writable
+      const route = nativeHasModel && view?.writable
         ? speedRoute(routeFor(current, view.allProfiles.get(current.provider)?.baseURL, view.rules, view.official), selection) : undefined
+      const childDefault = useChildDefault(child ? sessionId : null, route, view?.connection, childOpenState, childRunning, view?.delegateSpeed)
       // A completed A → B → A invalidates any queued clicks for the earlier A.
       const owner = React.useMemo(() => ({}), [store, sessionId, route?.provider, route?.model, route?.baseURL,
         route?.tiers.fast, route?.tiers.ultrafast, route?.epoch])
       React.useLayoutEffect(() => () => store.speed.forget(owner), [store, owner])
-      const active = route ? currentMode(view.choices, route, sessionId) : 'standard'
-      const disabled = !!(unavailable || inputBusy || state.pending)
+      const active = route ? effectiveMode(view.choices, route, sessionId, childDefault?.choice) : 'standard'
+      const ready = !child || childDefault !== null
+      const disabled = !!(!ready || unavailable || inputBusy || state.pending)
       const latest = React.useRef(null)
-      latest.current = { route, disabled }
+      latest.current = { route, disabled, fallbackChoice: childDefault?.choice }
       const { preview, failed } = store.speed.status({ owner, sessionId, route })
       const change = () => {
         if (!route || disabled) return
-        store.clickSpeed({ owner, sessionId, route, stillCurrent: () => {
+        store.clickSpeed({ owner, sessionId, route, keepStandard: child, fallbackChoice: () => latest.current?.fallbackChoice, stillCurrent: () => {
           const current = get()
           return anchor.current?.isConnected && !latest.current.disabled && !current.pending &&
             current.current?.provider === route.provider && current.current.model === route.model && sameSpeedRoute(latest.current.route, route)
         } })
       }
-      return { route, shown: preview ?? active, disabled, saving: preview != null, change, failed }
+      return { route, ready, shown: preview ?? active, disabled, saving: preview != null, change, failed }
     }
 
     function SpeedControl({ t, surface, state, isPresent }) {
@@ -323,7 +364,7 @@ window.__ModuleLoader__.load({
       }
       return h(React.Fragment, null,
         h('span', { hidden: true, ref: anchor }),
-        eligible && surface && createPortal(h(SpeedControl, { t: props.t, surface, state, isPresent }), surface.target))
+        eligible && state.ready && surface && createPortal(h(SpeedControl, { t: props.t, surface, state, isPresent }), surface.target))
     }
 
     return {
